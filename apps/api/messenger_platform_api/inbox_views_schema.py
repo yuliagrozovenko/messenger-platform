@@ -20,6 +20,8 @@ ROUTING_OPERATORS = f"{SCHEMA}.routing_operators"
 WORKING_CALENDARS = f"{SCHEMA}.working_calendars"
 FIRST_REPLY_POLICIES = f"{SCHEMA}.first_reply_policies"
 FIRST_REPLY_CLOCKS = f"{SCHEMA}.conversation_first_replies"
+ESCALATION_POLICIES = f"{SCHEMA}.first_reply_escalation_policies"
+ESCALATIONS = f"{SCHEMA}.first_reply_escalations"
 
 
 async def install(url: str, runtime_role: str) -> None:
@@ -563,5 +565,48 @@ async def install(url: str, runtime_role: str) -> None:
                 await connection.exec_driver_sql(
                     f'GRANT UPDATE (answered_at, reply_message_id) ON {FIRST_REPLY_CLOCKS} TO "{runtime_role}"')
                 await connection.exec_driver_sql(f"ALTER TABLE {TABLE} ADD COLUMN sla_overdue boolean NOT NULL DEFAULT false")
+            escalations_exist = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{ESCALATIONS}') IS NOT NULL")).scalar_one()
+            if not escalations_exist:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {ESCALATION_POLICIES} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        team_id uuid,
+                        delay_minutes integer NOT NULL CHECK (delay_minutes BETWEEN 0 AND 1440),
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        PRIMARY KEY (tenant_id, account_id),
+                        FOREIGN KEY (tenant_id, account_id)
+                            REFERENCES public.messenger_accounts (tenant_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, account_id, team_id)
+                            REFERENCES {TEAMS} (tenant_id, account_id, id) ON DELETE SET NULL (team_id)
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {ESCALATIONS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        conversation_id uuid NOT NULL,
+                        team_id uuid NOT NULL,
+                        team_name text NOT NULL CHECK (char_length(btrim(team_name)) BETWEEN 1 AND 80),
+                        policy_version bigint NOT NULL CHECK (policy_version > 0),
+                        escalated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+                        PRIMARY KEY (tenant_id, account_id, conversation_id),
+                        FOREIGN KEY (tenant_id, account_id, conversation_id)
+                            REFERENCES {FIRST_REPLY_CLOCKS} (tenant_id, account_id, conversation_id) ON DELETE CASCADE
+                    )
+                """)
+                tenant = "tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+                writable = f"""{tenant}
+                    AND account_id = NULLIF(current_setting('app.inbox_escalation_account', true), '')::uuid"""
+                for resource in (ESCALATION_POLICIES, ESCALATIONS):
+                    await connection.exec_driver_sql(f"ALTER TABLE {resource} ENABLE ROW LEVEL SECURITY")
+                    await connection.exec_driver_sql(f"ALTER TABLE {resource} FORCE ROW LEVEL SECURITY")
+                    await connection.exec_driver_sql(f"CREATE POLICY escalation_read ON {resource} FOR SELECT USING ({tenant})")
+                    await connection.exec_driver_sql(f"CREATE POLICY escalation_add ON {resource} FOR INSERT WITH CHECK ({writable})")
+                    await connection.exec_driver_sql(f'GRANT SELECT, INSERT ON {resource} TO "{runtime_role}"')
+                await connection.exec_driver_sql(f"CREATE POLICY escalation_policy_update ON {ESCALATION_POLICIES} "
+                                                f"FOR UPDATE USING ({writable}) WITH CHECK ({writable})")
+                await connection.exec_driver_sql(f'GRANT UPDATE ON {ESCALATION_POLICIES} TO "{runtime_role}"')
     finally:
         await engine.dispose()

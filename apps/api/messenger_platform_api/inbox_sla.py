@@ -11,6 +11,7 @@ from .inbox import read_deadlines
 from .inbox_calendar import load_calendar, working_deadline
 from .inbox_catalog import catalog_read_scope
 from .inbox_collaboration_core import finish_change, mutation_context, prepare_private_refresh
+from .inbox_escalations import escalation_view
 from .inbox_views_schema import FIRST_REPLY_CLOCKS, FIRST_REPLY_POLICIES, SCHEMA
 from .management import record
 
@@ -103,10 +104,14 @@ def select_first_reply(query):
 
 def first_reply_view(row):
     answered = row["first_reply_answered_at"]
-    return {"state": row["first_reply_state"], "working_minutes": row["first_reply_minutes"],
+    result = {"state": row["first_reply_state"], "working_minutes": row["first_reply_minutes"],
             "received_at": row["first_reply_received_at"].isoformat(), "starts_at": row["first_reply_starts_at"].isoformat(),
             "due_at": row["first_reply_due_at"].isoformat(), "answered_at": answered.isoformat() if answered else None,
             "checked_at": row["first_reply_checked_at"].isoformat()}
+    escalation = escalation_view(row)
+    if escalation is not None:
+        result["escalation"] = escalation
+    return result
 
 
 def router(authenticate):

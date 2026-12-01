@@ -40,8 +40,9 @@ async def run(args):
                 sent = await worker.process_one(tenant)
                 delivered = await worker.deliver_one(tenant)
                 verified = await worker.verify_one(tenant)
+                escalated = await worker.maintain_first_reply(tenant)
                 retained = await worker.inbox_retention.turn(tenant) if worker.inbox_retention else False
-                return sent or delivered or verified or maintained or payments or retained or compacted
+                return sent or delivered or verified or maintained or payments or retained or compacted or escalated
             except HTTPException as exc:
                 if exc.status_code != 503 or exc.detail != "inbox_stream_unavailable":
                     raise

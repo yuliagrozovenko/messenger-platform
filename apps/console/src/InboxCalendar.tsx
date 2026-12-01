@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from 'react';
+import InboxEscalation, { type EscalationTeam } from './InboxEscalation';
 import InboxFirstReply from './InboxFirstReply';
 import { useInboxRefresh } from './inboxRefresh';
 import { date, formatter, integer, record, timezone, Unconfirmed, usePrivatePanel, type PrivateRequest } from './inboxPrivate';
@@ -84,8 +85,9 @@ function Hours({ label, intervals, update, remove, t }: {
   </div>;
 }
 
-export default function InboxCalendar({ lang, account, request, firstReplyAvailable }: {
+export default function InboxCalendar({ lang, account, request, firstReplyAvailable, escalationTeams }: {
   lang: 'ru' | 'en'; account: string; request: PrivateRequest; firstReplyAvailable: boolean;
+  escalationTeams?: EscalationTeam[];
 }) {
   const t: Translate = (ru, en) => lang === 'ru' ? ru : en;
   const panel = usePrivatePanel(request);
@@ -243,6 +245,7 @@ export default function InboxCalendar({ lang, account, request, firstReplyAvaila
           </fieldset>
         </form>
         {firstReplyAvailable && <InboxFirstReply lang={lang} account={account} request={request} />}
+        {escalationTeams && <InboxEscalation lang={lang} account={account} request={request} teams={escalationTeams} />}
       </div>
     </div>}
     {notice && <p role="status">{notice}</p>}

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useInboxRefresh } from './inboxRefresh';
-import { date, integer, nullableDate, record, Unconfirmed, usePrivatePanel, type PrivateRequest } from './inboxPrivate';
+import { date, integer, nullableDate, plain, record, Unconfirmed, usePrivatePanel, type PrivateRequest } from './inboxPrivate';
 
 const states = ['pending', 'overdue', 'met', 'missed'] as const;
 export type FirstReply = {
@@ -12,6 +12,7 @@ export type FirstReply = {
   answered_at: string | null;
   checked_at: string;
   checkedReceivedAt: number;
+  escalation?: { at: string; team_name: string };
 };
 type Language = 'ru' | 'en';
 
@@ -22,6 +23,8 @@ export function parseFirstReply(value: unknown): FirstReply {
     || ((value.state === 'met' || value.state === 'missed') !== Boolean(value.answered_at))) {
     throw new Unconfirmed();
   }
+  if (value.escalation !== undefined && (!record(value.escalation) || !date(value.escalation.at)
+    || typeof value.escalation.team_name !== 'string' || !plain(value.escalation.team_name, 80, 320))) throw new Unconfirmed();
   return { ...value, checkedReceivedAt: performance.now() } as FirstReply;
 }
 
@@ -43,7 +46,8 @@ export function FirstReplyBadge({ value, lang, formatDate, detailed = false }: {
     missed: t('Первый ответ с опозданием', 'First reply late'),
   };
   const badge = <span className={`inbox-first-reply ${value.state}`}>{labels[value.state]}</span>;
-  if (!detailed) return badge;
+  if (!detailed) return <>{badge}{value.escalation && <span className="inbox-first-reply escalated">
+    {t('Эскалировано по SLA', 'Escalated by SLA')}</span>}</>;
   return <section className="inbox-first-reply-detail" aria-label={t('Срок первого ответа', 'First reply deadline')}>
     {badge}
     <dl>
@@ -51,6 +55,10 @@ export function FirstReplyBadge({ value, lang, formatDate, detailed = false }: {
       {value.state !== 'pending' && <><dt>{t('Срок', 'Deadline')}</dt><dd>{deadline}</dd></>}
       {value.answered_at && <><dt>{t('Ответ подтверждён', 'Reply confirmed')}</dt><dd>{formatDate(value.answered_at)}</dd></>}
     </dl>
+    {value.escalation && <p className="inbox-escalation-event">
+      <strong>{t('Эскалировано по SLA', 'Escalated by SLA')}</strong>
+      <span>{value.escalation.team_name} · {formatDate(value.escalation.at)}</span>
+    </p>}
   </section>;
 }
 

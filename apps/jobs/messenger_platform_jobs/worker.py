@@ -88,6 +88,7 @@ class Worker:
         self.max_dispatcher = None
         self._billing_maintenance_due = {}
         self._payment_maintenance_due = {}
+        self._sla_check_due = {}
         from .inbox_retention import InboxRetention
         self.inbox_retention = InboxRetention(settings.inbox_maintenance_database_url) \
             if settings.inbox_maintenance_database_url else None
@@ -107,6 +108,16 @@ class Worker:
         if not self.settings.allow_public_webhooks:
             return False
         return await verify_one(self.engine, self.settings, self.https_transport, tenant_id)
+
+    async def maintain_first_reply(self, tenant_id):
+        if self._sla_check_due.get(tenant_id, 0) > time.monotonic():
+            return False
+        from messenger_platform_api.inbox_escalations import escalate_one
+        async with tenant_session(self.engine, tenant_id) as session:
+            escalated = await escalate_one(session, tenant_id)
+        if not escalated:
+            self._sla_check_due[tenant_id] = time.monotonic() + 5
+        return escalated
 
     async def maintain_payments(self, tenant_id, *, force=False, raise_on_failure=False):
         if self.billing_payment_service is None:

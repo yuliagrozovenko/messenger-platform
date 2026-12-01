@@ -141,6 +141,7 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
   const [snoozed, setSnoozed] = useState(false);
   const [slaOverdue, setSlaOverdue] = useState(false);
   const [firstReplyAvailable, setFirstReplyAvailable] = useState(false);
+  const [escalationAvailable, setEscalationAvailable] = useState(false);
   const [teamId, setTeamId] = useState('');
   const [teamsAvailable, setTeamsAvailable] = useState(false);
   const [teamsOpen, setTeamsOpen] = useState(false);
@@ -330,6 +331,7 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
     if (data.teams_available !== undefined && typeof data.teams_available !== 'boolean') throw new Unconfirmed();
     setTeamsAvailable(data.teams_available === true);
     setFirstReplyAvailable(data.first_reply_sla_available === true);
+    setEscalationAvailable(data.first_reply_escalation_available === true);
     setRows(old => append ? [...new Map([...old, ...items].map(item => [item.id, item])).values()] : items);
     setCursor(typeof data.next_cursor === 'string' ? data.next_cursor : null);
   }
@@ -582,7 +584,8 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
     {teamsAvailable && autoRoutingOpen && !blocked && <InboxAutoRouting lang={lang} account={account}
       request={accountRequest} teams={teams.directory?.items ?? []} formatDate={date} />}
     {teamsAvailable && calendarOpen && !blocked && <InboxCalendar lang={lang} account={account}
-      request={accountRequest} firstReplyAvailable={firstReplyAvailable} />}
+      request={accountRequest} firstReplyAvailable={firstReplyAvailable}
+      escalationTeams={escalationAvailable ? teams.directory?.items ?? [] : undefined} />}
     <div className="inbox-sort">
       <label>{t('Сортировка диалогов', 'Sort conversations')}
         <select aria-label={t('Сортировка диалогов', 'Sort conversations')} value={sort} disabled={!account || blocked || busy || Boolean(retry)}

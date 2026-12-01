@@ -264,6 +264,7 @@ class ThreadReply(BaseModel):
 
 def router(authenticate, send):
     from .inbox_contact_history import load_contact_link
+    from .inbox_escalations import escalations_installed, select_escalation
     from .inbox_merges import merge_summary
     from .inbox_sla import first_reply_view, select_first_reply, sla_installed
     from .inbox_snoozes import select_snooze, snooze_installed, snooze_view
@@ -282,6 +283,8 @@ def router(authenticate, send):
                 query, _ = select_team_assignment(query)
             if await sla_installed(auth.session):
                 query, _ = select_first_reply(query)
+                if await escalations_installed(auth.session):
+                    query = select_escalation(query)
         row = (await auth.session.execute(query)).mappings().first()
         if row is None:
             raise HTTPException(404, "not_found")
@@ -394,6 +397,7 @@ def router(authenticate, send):
         eligible_activity = cm.conversations.c.last_live_sequence > 0
         teams_available = False
         sla_available = False
+        escalation_available = False
         if auth.key_id is None:
             teams_available = await teams_installed(auth.session)
             if teams_available:
@@ -416,6 +420,9 @@ def router(authenticate, send):
                 query, overdue = select_first_reply(query)
                 if sla_overdue:
                     query = query.where(overdue)
+                escalation_available = await escalations_installed(auth.session)
+                if escalation_available:
+                    query = select_escalation(query)
             elif sla_overdue:
                 raise HTTPException(503, "inbox_first_reply_not_installed")
         if private_filters:
@@ -501,6 +508,8 @@ def router(authenticate, send):
             result["teams_available"] = True
         if sla_available:
             result["first_reply_sla_available"] = True
+        if escalation_available:
+            result["first_reply_escalation_available"] = True
         return result
 
     @routes.get("/v1/conversations/{conversation_id}")
