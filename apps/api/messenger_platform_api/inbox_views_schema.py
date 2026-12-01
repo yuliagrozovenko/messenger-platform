@@ -9,6 +9,7 @@ FAVORITES = f"{SCHEMA}.favorites"
 CONTACT_PROFILES = f"{SCHEMA}.contact_profiles"
 PRIORITIES = f"{SCHEMA}.conversation_priorities"
 SNOOZES = f"{SCHEMA}.conversation_snoozes"
+CONTACT_LINKS = f"{SCHEMA}.conversation_contact_links"
 
 
 async def install(url: str, runtime_role: str) -> None:
@@ -190,5 +191,39 @@ async def install(url: str, runtime_role: str) -> None:
                 await connection.exec_driver_sql(
                     f"CREATE POLICY update_snooze ON {SNOOZES} FOR UPDATE USING ({writable}) WITH CHECK ({writable})")
                 await connection.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON {SNOOZES} TO "{runtime_role}"')
+            links_exist = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{CONTACT_LINKS}') IS NOT NULL")).scalar_one()
+            if not links_exist:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {CONTACT_LINKS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        conversation_id uuid NOT NULL,
+                        contact_id uuid,
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        PRIMARY KEY (tenant_id, account_id, conversation_id),
+                        FOREIGN KEY (tenant_id, account_id, conversation_id)
+                            REFERENCES public.conversations (tenant_id, account_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, account_id, contact_id)
+                            REFERENCES public.contacts (tenant_id, account_id, id) ON DELETE SET NULL (contact_id)
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE INDEX ix_inbox_contact_links ON {CONTACT_LINKS} (tenant_id, account_id, contact_id)
+                    WHERE contact_id IS NOT NULL
+                """)
+                await connection.exec_driver_sql(f"ALTER TABLE {CONTACT_LINKS} ENABLE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(f"ALTER TABLE {CONTACT_LINKS} FORCE ROW LEVEL SECURITY")
+                scope = "tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+                writable = f"""{scope}
+                    AND account_id = NULLIF(current_setting('app.conversation_contact_link_account', true), '')::uuid"""
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY read_contact_link ON {CONTACT_LINKS} FOR SELECT USING ({scope})")
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY add_contact_link ON {CONTACT_LINKS} FOR INSERT WITH CHECK ({writable})")
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY update_contact_link ON {CONTACT_LINKS} "
+                    f"FOR UPDATE USING ({writable}) WITH CHECK ({writable})")
+                await connection.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON {CONTACT_LINKS} TO "{runtime_role}"')
     finally:
         await engine.dispose()

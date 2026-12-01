@@ -88,6 +88,51 @@ test('contact card appears for an authorized detail and clears on account change
   await expect(page.getByText('contact-fixture', { exact: true })).toHaveCount(0);
 });
 
+test('a contact can be linked to a chat and its previous conversation opened from the card', async ({ page }) => {
+  const { state } = await collaborationBackend(page, 'owner');
+  const contactId = '77777777-7777-4777-8777-777777777779';
+  const contact = { id: contactId, account_id: ACCOUNT, provider_user_id: 'demo-alina',
+    identity_evidence: 'requested_destination', created_at: TIME };
+  state.thread.destination = { kind: 'chat', id: 'delivery' };
+  state.second = { ...conversation(ACCOUNT, OTHER), destination: { kind: 'user', id: 'demo-alina' } };
+  Object.assign(state.thread, { contact_link: { contact_id: null, version: 0, can_edit: true } });
+  Object.assign(state.second, { contact });
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-contact-directory?**`, async route => {
+    expect(new URL(route.request().url()).searchParams.get('q')).toBe('Алина');
+    return route.fulfill({ json: { items: [{ id: contactId, name: 'Алина Демо', provider_user_id: 'demo-alina' }],
+      has_more: false } });
+  });
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-contact-links/${state.thread.id}`, async route => {
+    expect(route.request().postDataJSON()).toEqual({ contact_id: contactId, expected_version: 0 });
+    const contactLink = { contact_id: contactId, version: 1, can_edit: true };
+    Object.assign(state.thread, { contact_link: contactLink, contact });
+    return route.fulfill({ json: { conversation_id: state.thread.id, contact_id: contactId, version: 1 } });
+  });
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-contact-history/${contactId}**`, route => {
+    const cursor = new URL(route.request().url()).searchParams.get('cursor');
+    return route.fulfill({ json: { contact_id: contactId, next_cursor: cursor ? null : 'next',
+      items: cursor
+        ? [{ id: OTHER, destination_kind: 'user', destination_id: 'demo-alina', status: 'resolved', activity_at: TIME }]
+        : [{ id: state.thread.id, destination_kind: 'chat', destination_id: 'delivery', status: 'open', activity_at: TIME }],
+    } });
+  });
+  await openInbox(page);
+  await page.getByRole('button', { name: 'Связать с контактом', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Имя или ID пользователя', exact: true }).fill('Алина');
+  await page.getByRole('button', { name: 'Найти контакт', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Контакт', exact: true }).selectOption(contactId);
+  await page.getByRole('button', { name: 'Сохранить связь', exact: true }).click();
+  const card = page.getByRole('region', { name: 'Карточка контакта' });
+  await expect(card).toContainText('Этот чат связан с контактом вручную.');
+  await card.getByRole('button', { name: 'История обращений', exact: true }).click();
+  const history = card.getByRole('region', { name: 'История обращений', exact: true });
+  await expect(history).toContainText('Текущий диалог');
+  await history.getByRole('button', { name: 'Ранние диалоги', exact: true }).click();
+  await expect(history).toContainText('Решён');
+  await history.getByRole('button', { name: 'Открыть диалог', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'user:demo-alina', exact: true })).toBeVisible();
+});
+
 test('a manager can save the shared priority and see the updated badge in the queue', async ({ page }) => {
   const { state } = await collaborationBackend(page, 'owner');
   Object.assign(state.thread, { priority: { value: 'normal', version: 0, can_edit: true } });

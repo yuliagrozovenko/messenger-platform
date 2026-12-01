@@ -249,6 +249,7 @@ class ThreadReply(BaseModel):
 
 
 def router(authenticate, send):
+    from .inbox_contact_history import load_contact_link
     from .inbox_snoozes import select_snooze, snooze_installed, snooze_view
 
     routes = APIRouter()
@@ -448,9 +449,16 @@ def router(authenticate, send):
             key, member = await revalidate_read(auth, request)
         row = await find(auth, conversation_id, include_snooze=auth.key_id is None)
         result = await decorate(auth, row)
-        if row["primary_contact_id"]:
+        contact_id = row["primary_contact_id"]
+        if auth.key_id is None and "inbox:read" in auth.actions:
+            link = await load_contact_link(auth, row)
+            if link is not None:
+                result["contact_link"] = link
+                contact_id = link["contact_id"]
+        if contact_id:
             contact = (await auth.session.execute(select(cm.contacts).where(
-                cm.contacts.c.id == row["primary_contact_id"], cm.contacts.c.account_id == row["account_id"]
+                cm.contacts.c.tenant_id == auth.tenant_id, cm.contacts.c.id == contact_id,
+                cm.contacts.c.account_id == row["account_id"]
                 ))).mappings().one()
             result["contact"] = contact_view(contact)
         await read_deadlines(auth, request, key, member)

@@ -7,6 +7,8 @@ import InboxNotes from './InboxNotes';
 import InboxLabels from './InboxLabels';
 import InboxFavorites from './InboxFavorites';
 import InboxContactProfile from './InboxContactProfile';
+import InboxContactHistory from './InboxContactHistory';
+import InboxContactLink, { parseContactLink, type ContactLink } from './InboxContactLink';
 import InboxNotifications from './InboxNotifications';
 import InboxPriority, { parsePriority, PriorityBadge, type Priority } from './InboxPriority';
 import InboxSnooze, { parseSnooze, type Snooze } from './InboxSnooze';
@@ -41,6 +43,7 @@ type Conversation = {
   priority?: Priority;
   snooze?: Snooze;
   contact?: { id: string; provider_user_id: string; identity_evidence: string; created_at?: string } | null;
+  contact_link?: ContactLink;
 };
 type Account = { id: string; name?: string; display_name?: string; connector_type?: string };
 type Assignee = { membership_id: string; user_id?: string; email?: string; role?: string };
@@ -72,6 +75,12 @@ function conversationView(value: unknown, account: string): Conversation {
       || !boundedText(contact.identity_evidence, 256)
       || (contact.account_id !== undefined && contact.account_id !== account)
       || (contact.created_at !== undefined && !utcDate(contact.created_at))) throw new Unconfirmed();
+  }
+  if (value.contact_link !== undefined) {
+    const link = parseContactLink(value.contact_link);
+    if (value.destination.kind !== 'chat'
+      || link.contact_id !== (record(value.contact) ? value.contact.id : null)) throw new Unconfirmed();
+    value.contact_link = link;
   }
   if (value.labels !== undefined) { if (!record(value.labels) || !integer(value.labels.labels_version, 1) || !Array.isArray(value.labels.items) || value.labels.items.length > 20) throw new Unconfirmed(); value.labels.items = value.labels.items.map(item => label(item, account)); }
   return value as unknown as Conversation;
@@ -223,6 +232,19 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
       }
       setDetail(old => old?.id === id && (old.snooze?.version ?? 0) <= next.version ? { ...old, snooze: next } : old);
       if (snoozed !== Boolean(next.until)) setRows(old => old.filter(item => item.id !== id));
+    } finally {
+      if (current(scope)) hub.request(['list', 'thread'], 'metadata', 0);
+    }
+  }
+  async function saveContactLink(conversation: string, contact: string | null, version: number) {
+    if (conversation !== selected || blockedRef.current) throw new ContextChanged('context_changed');
+    const scope = capture();
+    try {
+      const data = await api(`/v1/accounts/${account}/inbox-contact-links/${conversation}`, scope, {
+        method: 'PUT', body: JSON.stringify({ contact_id: contact, expected_version: version }),
+      });
+      if (data.conversation_id !== conversation || data.contact_id !== contact
+        || data.version !== version + 1) throw new Unconfirmed();
     } finally {
       if (current(scope)) hub.request(['list', 'thread'], 'metadata', 0);
     }
@@ -479,8 +501,14 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
         key={`${detail.id}:${detail.snooze.version}:${detail.attention.last_inbound_live_sequence}`}
         snooze={detail.snooze} lang={lang} disabled={busy || blocked}
         formatDate={date} onSave={until => saveSnooze(detail, until)} />}
+      {detail.contact_link?.can_edit && <InboxContactLink key={`link:${detail.id}`} lang={lang} account={account}
+        link={detail.contact_link} request={privateRequest} disabled={busy || blocked}
+        onSave={(contact, version) => saveContactLink(detail.id, contact, version)} />}
       {detail.contact && <section className="inbox-contact" aria-labelledby="inbox-contact-title">
         <h3 id="inbox-contact-title">{t('Карточка контакта', 'Contact card')}</h3>
+        {detail.contact_link?.contact_id && <p className="muted">
+          {t('Этот чат связан с контактом вручную.', 'This chat was manually linked to the contact.')}
+        </p>}
         <dl>
           <div><dt>{t('ID пользователя у провайдера', 'Provider user ID')}</dt><dd><code>{detail.contact.provider_user_id}</code></dd></div>
           <div><dt>{t('Источник идентификации', 'Identity evidence')}</dt><dd>{detail.contact.identity_evidence}</dd></div>
@@ -490,6 +518,9 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
         </dl>
         <InboxContactProfile key={detail.contact.id} lang={lang} account={account}
           contact={detail.contact.id} request={privateRequest} />
+        <InboxContactHistory key={`${detail.id}:${detail.contact.id}`} lang={lang} account={account} contact={detail.contact.id}
+          current={detail.id} request={privateRequest} formatDate={date} onOpen={openPrivateThread}
+          disabled={busy || blocked || Boolean(retry)} />
       </section>}
       <div className="inbox-timeline" ref={timelineElement}>{before !== null && <button className="quiet inbox-more" disabled={loading || busy} onClick={() => { const scope = capture(); setLoading(true); void loadThread(scope, true).catch(cause => { if (current(scope) && !(cause instanceof ContextChanged)) setError((cause as Error).message); }).finally(() => { if (current(scope)) setLoading(false); }); }}>{t('Ранние сообщения', 'Earlier messages')}</button>}{messages.map(item => <article data-message-id={item.message_id??item.id} data-incoming-sequence={item.direction==='inbound'&&item.source!=='history_import'&&integer(item.conversation_sequence,1)?item.conversation_sequence:undefined} className={`inbox-message ${item.direction}`} key={item.message_id ?? item.id ?? item.conversation_sequence}><div className="inbox-message-meta"><span>{item.direction === 'inbound' ? t('Входящее', 'Incoming') : t('Исходящее', 'Outgoing')} · {item.actor_origin} · {item.source}</span><span>{date(item.created_at)}</span></div><p>{item.content?.text ?? item.text ?? '—'}</p><div className="inbox-message-evidence"><span className={`state ${item.status}`}>{item.status}</span><span>{item.synthetic ? 'synthetic' : t('Провайдер', 'Provider')}</span><code>{item.destination.kind}:{item.destination.id}</code><code>#{item.conversation_sequence} · {item.message_id ?? item.id}</code>{item.observed_provider_chat_id != null && <span>{t('Наблюдаемый chat ID', 'Observed chat ID')}: <code>{item.observed_provider_chat_id}</code></span>}{item.provider_timestamp && <span>{t('Время провайдера', 'Provider time')}: {date(item.provider_timestamp)}</span>}</div></article>)}{!messages.length && <p className="inbox-empty">{t('Сообщений пока нет.', 'No messages yet.')}</p>}</div>
       <InboxPresence lang={lang} view={presence}/><form className="inbox-compose" onSubmit={event => { event.preventDefault(); reply(); }}><label>{t('Ответ оператора', 'Operator reply')}<textarea aria-label={t('Ответ оператора','Operator reply')} rows={4} maxLength={4000} value={draft} disabled={!allowed('reply')} onBlur={()=>presence.typing('reply',false)} onChange={event => { presence.typing('reply',true); setText(event.target.value); if (retryRef.current?.kind === 'reply' && (retryRef.current.body as { text: string }).text !== event.target.value) saveRetry(null); }}/></label><button className="primary" disabled={busy || retry?.kind === 'control' || !allowed('reply') || !draft.trim()}>{t('Отправить ответ', 'Send reply')}</button>{!allowed('reply') && <p className="muted">{t('Право ответа определяется текущим назначением на сервере.', 'Reply permission follows the current server assignment.')}</p>}<button type="button" className="quiet" disabled={busy||retry?.kind==='control'} onClick={()=>{setToolsTab('replies');setToolsActivated(true);setToolsOpen(true)}}>{t('Выбрать сохранённый ответ','Choose saved reply')}</button></form><div className="inbox-thread-tools"><div className="inbox-private-actions"><button className="secondary" aria-expanded={notesOpen} onClick={()=>{setNotesActivated(true);setNotesOpen(value=>!value)}}>{t('Внутренние заметки','Internal notes')}</button><button className="secondary" aria-expanded={labelsOpen} onClick={()=>{setLabelsActivated(true);setLabelsOpen(value=>!value)}}>{t('Метки диалога','Conversation labels')}</button></div>{notesActivated&&!blocked&&<div hidden={!notesOpen}><InboxNotes key={`${selected}:${focusNote}`} lang={lang} account={account} conversation={selected} request={privateRequest} formatDate={date} active={notesOpen} onTyping={active=>presence.typing('note',active)} focusNote={focusNote} focusMention={focusMention} onFocusVisible={focusMention?background=>void markMention(focusMention,background):undefined}/></div>}{labelsActivated&&!blocked&&<div hidden={!labelsOpen}><InboxLabels key={selected} lang={lang} account={account} conversation={selected} active={labelsOpen} canSet={allowed('set_labels')} request={privateRequest}/></div>}</div></> : <p className="inbox-empty">{selected && loading ? t('Загрузка диалога…', 'Loading conversation…') : t('Выберите диалог из списка.', 'Select a conversation from the list.')}</p>}</section></div>
