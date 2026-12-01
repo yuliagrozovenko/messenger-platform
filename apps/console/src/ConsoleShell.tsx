@@ -76,7 +76,7 @@ export default function ConsoleShell({ lang, onLanguage, view, workspace, email,
       {brand}
       <div className="console-workspace">
         <span className="console-workspace-icon"><Icon name="team"/></span>
-        <div><small>{ru ? 'Рабочее пространство' : 'Workspace'}</small><strong>{workspace || (ru ? 'Локальная песочница' : 'Local sandbox')}</strong></div>
+        <div><small>{ru ? 'Рабочее пространство' : 'Workspace'}</small><strong>{workspace || (email ? (ru ? 'Выберите пространство' : 'Select a workspace') : (ru ? 'Локальная песочница' : 'Local sandbox'))}</strong></div>
       </div>
       <nav className="console-nav" aria-label={ru ? 'Разделы кабинета' : 'Workspace navigation'}>
         {views.map(item => <button key={item} type="button" aria-current={item === view ? 'page' : undefined}

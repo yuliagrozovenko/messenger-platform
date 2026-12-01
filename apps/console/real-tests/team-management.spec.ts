@@ -13,9 +13,15 @@ test('workspace owner grants and revokes an account-scoped team role', async ({ 
     const a = await api(owner, '/v1/accounts', 'POST', { name: 'Support console fixture', connector_type: 'simulator' }, workspace.id, 201);
     await api(owner, '/v1/accounts', 'POST', { name: 'Private console fixture', connector_type: 'simulator' }, workspace.id, 201);
     await inviteBillingViewer(owner, teammate, workspace.id);
+    await api(owner, `/v1/accounts/${a.id}/start`, 'POST', undefined, workspace.id);
 
     const page = await ownerContext.newPage();
-    await page.goto(`/?workspace=${workspace.id}&view=access`);
+    await page.goto(`/?workspace=${workspace.id}&account=${a.id}&view=access`);
+    await page.getByRole('button', { name: 'Остановить', exact: true }).click();
+    await page.getByRole('button', { name: 'Подтвердить действие', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Запустить', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Запустить', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Перезапустить', exact: true })).toBeVisible();
     await page.getByText('Участники и роли', { exact: true }).click();
     const team = page.getByRole('region', { name: 'Участники команды' });
     await team.getByRole('searchbox').fill(teammate.email);
