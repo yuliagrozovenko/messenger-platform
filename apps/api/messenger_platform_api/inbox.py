@@ -258,15 +258,19 @@ def router(authenticate, send):
     from .inbox_contact_history import load_contact_link
     from .inbox_merges import merge_summary
     from .inbox_snoozes import select_snooze, snooze_installed, snooze_view
+    from .inbox_teams import select_team_assignment, team_assignment_view, teams_installed
     from .inbox_transfers import received_transfer, transfer_summary, transfers_installed
 
     routes = APIRouter()
 
-    async def find(auth, conversation_id, *, include_snooze=False):
+    async def find(auth, conversation_id, *, include_inbox_metadata=False):
         query = select(cm.conversations).where(
             cm.conversations.c.id == conversation_id, cm.conversations.c.account_id.in_(auth.account_ids))
-        if include_snooze and await snooze_installed(auth.session):
-            query, _ = select_snooze(query)
+        if include_inbox_metadata:
+            if await snooze_installed(auth.session):
+                query, _ = select_snooze(query)
+            if await teams_installed(auth.session):
+                query, _ = select_team_assignment(query)
         row = (await auth.session.execute(query)).mappings().first()
         if row is None:
             raise HTTPException(404, "not_found")
@@ -284,6 +288,8 @@ def router(authenticate, send):
                 result["priority"] = priorities[row["id"]]
             if "snooze_version" in row:
                 result["snooze"] = snooze_view(auth, row)
+            if "routing_team_version" in row:
+                result["team_assignment"] = team_assignment_view(auth, row)
         if row["last_live_sequence"]:
             latest = (await auth.session.execute(select(m.messages).where(
                 m.messages.c.conversation_id == row["id"],
@@ -319,6 +325,8 @@ def router(authenticate, send):
                 item["snooze"] = snooze_view(auth, row)
             if "transfer_received" in row:
                 item["transfer_received"] = row["transfer_received"]
+            if "routing_team_version" in row:
+                item["team_assignment"] = team_assignment_view(auth, row)
             result.append((row, item))
         return result
 
@@ -328,9 +336,10 @@ def router(authenticate, send):
             status: Literal["open", "resolved"] | None = None, cursor: str | None = None,
             q: str | None = None, label_id: UUID | None = None,
             unread: bool | None = None, needs_reply: bool | None = None,
-            sort: Literal["newest", "oldest"] = "newest", snoozed: bool = False,
+            sort: Literal["newest", "oldest"] = "newest", snoozed: bool = False, team_id: UUID | None = None,
             limit: int = Query(50, ge=1, le=100), auth=Depends(authenticate)):
-        private_filters = q is not None or label_id is not None or unread is not None or needs_reply is not None or snoozed
+        private_filters = (q is not None or label_id is not None or unread is not None
+                           or needs_reply is not None or snoozed or team_id is not None)
         if auth.key_id is not None and private_filters:
             raise HTTPException(403, "cookie_session_required")
         if auth.key_id is None:
@@ -357,13 +366,23 @@ def router(authenticate, send):
                 query_hash = fingerprint("conversation_sort", filters=query_hash, sort=sort)
             if snoozed:
                 query_hash = fingerprint("conversation_snoozed", filters=query_hash)
+            if team_id is not None:
+                query_hash = fingerprint("conversation_team", filters=query_hash, team_id=str(team_id))
         query = select(cm.conversations).where(cm.conversations.c.account_id.in_(auth.account_ids))
         if account_id is not None:
             query = query.where(cm.conversations.c.account_id == account_id)
         if status is not None:
             query = query.where(cm.conversations.c.status == status)
         eligible_activity = cm.conversations.c.last_live_sequence > 0
+        teams_available = False
         if auth.key_id is None:
+            teams_available = await teams_installed(auth.session)
+            if teams_available:
+                query, routing_team = select_team_assignment(query)
+                if team_id is not None:
+                    query = query.where(routing_team == team_id)
+            elif team_id is not None:
+                raise HTTPException(503, "inbox_teams_not_installed")
             if await transfers_installed(auth.session):
                 transfer_flag = received_transfer()
                 query = query.add_columns(transfer_flag.label("transfer_received"))
@@ -450,8 +469,11 @@ def router(authenticate, send):
                 or row["note_matching_until"] is None or row["note_matching_until"] > checked_at]
             if len(visible) == len(rows) or attempt == 1:
                 break
-        return {"items": [item for _, item in visible[:limit]],
-            "next_cursor": encode_cursor(visible[limit-1][0], query_hash) if len(visible) > limit else None}
+        result = {"items": [item for _, item in visible[:limit]],
+                  "next_cursor": encode_cursor(visible[limit-1][0], query_hash) if len(visible) > limit else None}
+        if teams_available:
+            result["teams_available"] = True
+        return result
 
     @routes.get("/v1/conversations/{conversation_id}")
     async def detail(conversation_id: UUID, request: Request, auth=Depends(authenticate)):
@@ -462,7 +484,7 @@ def router(authenticate, send):
             key, member = await catalog_read_scope(auth, request, located["account_id"])
         else:
             key, member = await revalidate_read(auth, request)
-        row = await find(auth, conversation_id, include_snooze=auth.key_id is None)
+        row = await find(auth, conversation_id, include_inbox_metadata=auth.key_id is None)
         result = await decorate(auth, row)
         contact_id = row["primary_contact_id"]
         if auth.key_id is None and "inbox:read" in auth.actions:

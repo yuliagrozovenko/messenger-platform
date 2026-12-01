@@ -73,6 +73,73 @@ test('Inbox requests server ordering without changing the selected account', asy
   )).toBe(true);
 });
 
+test('a routing team can be created, assigned and used to filter the Inbox', async ({ page }) => {
+  const { state } = await collaborationBackend(page, 'owner');
+  const teams: { id: string; name: string; archived: boolean; member_ids: string[]; version: number; mine: boolean }[] = [];
+  const views: Record<string, unknown>[] = [];
+  Object.assign(state.thread, { team_assignment: { team: null, version: 0, can_assign: true } });
+  let assignedTeam = '';
+  let appliedFilter = '';
+  await page.route('**/v1/conversations?**', route => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get('account_id') !== ACCOUNT) return route.fallback();
+    appliedFilter = url.searchParams.get('team_id') ?? '';
+    const items = !appliedFilter || appliedFilter === assignedTeam ? [state.thread] : [];
+    return route.fulfill({ json: { items, next_cursor: null, teams_available: true } });
+  });
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-teams`, route =>
+    route.fulfill({ json: { items: teams, next_cursor: null, can_manage: true } }));
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-views`, route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { items: views, can_share: true } });
+    const body = route.request().postDataJSON();
+    expect(body.team_id).toBe(teams[0].id);
+    const view = { ...body, can_delete: true };
+    views.push(view);
+    return route.fulfill({ status: 201, json: view });
+  });
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-teams/*`, async route => {
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({ name: 'Доставка', expected_version: 0, archived: false });
+    expect(body.member_ids).toHaveLength(1);
+    const id = new URL(route.request().url()).pathname.split('/').at(-1)!;
+    const saved = { id, name: body.name, archived: false, member_ids: body.member_ids, version: 1, mine: true };
+    teams.push(saved);
+    return route.fulfill({ json: saved });
+  });
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-team-assignments/${state.thread.id}`, async route => {
+    const body = route.request().postDataJSON();
+    expect(body).toEqual({ team_id: teams[0].id, expected_version: 0 });
+    assignedTeam = body.team_id;
+    const assignment = { team: { id: assignedTeam, name: 'Доставка', archived: false }, version: 1, can_assign: true };
+    Object.assign(state.thread, { team_assignment: assignment });
+    return route.fulfill({ json: { conversation_id: state.thread.id, ...assignment } });
+  });
+  await openInbox(page);
+  await page.getByRole('button', { name: 'Команды маршрутизации', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Команды маршрутизации', exact: true });
+  await panel.getByRole('button', { name: 'Создать команду', exact: true }).click();
+  await panel.getByRole('textbox', { name: 'Название команды', exact: true }).fill('Доставка');
+  await panel.getByRole('checkbox', { name: /synthetic-inbox@example.com/ }).check();
+  await panel.getByRole('button', { name: 'Сохранить команду', exact: true }).click();
+  await expect(panel).toContainText('Моя команда');
+  await page.getByRole('combobox', { name: 'Команда диалога', exact: true }).selectOption(teams[0].id);
+  await page.getByRole('button', { name: 'Назначить команду', exact: true }).click();
+  await expect(page.locator('.inbox-conversation')).toContainText('Доставка');
+  const filter = page.getByRole('combobox', { name: 'Фильтр по команде', exact: true });
+  await filter.selectOption(teams[0].id);
+  await expect.poll(() => appliedFilter).toBe(teams[0].id);
+  await expect(page.locator('.inbox-conversation')).toContainText('Доставка');
+  await page.getByRole('button', { name: 'Сохранённые представления', exact: true }).click();
+  const presets = page.getByRole('region', { name: 'Сохранённые представления', exact: true });
+  await presets.getByRole('textbox', { name: 'Название представления', exact: true }).fill('Очередь доставки');
+  await presets.getByRole('button', { name: 'Сохранить текущие фильтры', exact: true }).click();
+  await page.getByRole('button', { name: 'Открытые без назначения', exact: true }).click();
+  await expect(filter).toHaveValue('');
+  await presets.getByRole('button', { name: 'Очередь доставки', exact: true }).click();
+  await expect(filter).toHaveValue(teams[0].id);
+  await expect.poll(() => appliedFilter).toBe(teams[0].id);
+});
+
 test('contact card appears for an authorized detail and clears on account change', async ({ page }) => {
   const { state } = await collaborationBackend(page, 'operator');
   Object.assign(state.thread, {

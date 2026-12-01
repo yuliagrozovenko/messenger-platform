@@ -657,6 +657,7 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
     from .inbox_contact_history import router as inbox_contact_history_router
     from .inbox_merges import router as inbox_merges_router
     from .inbox_transfers import router as inbox_transfers_router
+    from .inbox_teams import router as inbox_teams_router
     from .inbox_priorities import router as inbox_priorities_router
     from .inbox_snoozes import router as inbox_snoozes_router
     app.include_router(inbox_notes_router(authenticate))
@@ -669,6 +670,7 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
     app.include_router(inbox_contact_history_router(authenticate))
     app.include_router(inbox_merges_router(authenticate))
     app.include_router(inbox_transfers_router(authenticate))
+    app.include_router(inbox_teams_router(authenticate))
     app.include_router(inbox_priorities_router(authenticate))
     app.include_router(inbox_snoozes_router(authenticate))
     from .inbox_realtime import router as inbox_realtime_router

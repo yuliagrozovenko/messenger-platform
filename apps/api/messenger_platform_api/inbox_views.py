@@ -10,9 +10,9 @@ from . import inbox_collaboration_models as ic
 from .inbox import read_deadlines
 from .inbox_catalog import catalog_read_scope
 from .inbox_control import MANAGER_ROLES
-from .inbox_views_schema import FAVORITES, TABLE
+from .inbox_views_schema import FAVORITES, TABLE, TEAMS
 
-_FIELDS = "id, name, queue, status, sort, unread, needs_reply, label_id, snoozed, membership_id"
+_FIELDS = "id, name, queue, status, sort, unread, needs_reply, label_id, snoozed, team_id, membership_id"
 
 
 class SavedView(BaseModel):
@@ -27,6 +27,7 @@ class SavedView(BaseModel):
     needs_reply: bool = False
     label_id: UUID | None = None
     snoozed: bool = False
+    team_id: UUID | None = None
 
     @field_validator("name", mode="before")
     @classmethod
@@ -95,13 +96,17 @@ def router(authenticate):
             ic.labels.c.tenant_id == auth.tenant_id, ic.labels.c.account_id == account_id, ic.labels.c.id == body.label_id
         )):
             raise HTTPException(422, "saved_view_label_unavailable")
+        if body.team_id is not None and not await auth.session.scalar(text(f"""
+            SELECT 1 FROM {TEAMS} WHERE tenant_id=:tenant AND account_id=:account AND id=:team_id
+        """), values):
+            raise HTTPException(422, "saved_view_team_unavailable")
         row = (await auth.session.execute(text(f"""
             INSERT INTO {TABLE} (
                 tenant_id, account_id, id, membership_id, membership_generation, name, queue, status,
-                sort, unread, needs_reply, label_id, snoozed
+                sort, unread, needs_reply, label_id, snoozed, team_id
             ) VALUES (
                 :tenant, :account, :id, :membership_id, :membership_generation, :name, :queue, :status,
-                :sort, :unread, :needs_reply, :label_id, :snoozed
+                :sort, :unread, :needs_reply, :label_id, :snoozed, :team_id
             ) ON CONFLICT DO NOTHING RETURNING {_FIELDS}
         """), values)).mappings().first()
         if row is None:

@@ -12,6 +12,9 @@ SNOOZES = f"{SCHEMA}.conversation_snoozes"
 CONTACT_LINKS = f"{SCHEMA}.conversation_contact_links"
 MERGES = f"{SCHEMA}.conversation_merges"
 TRANSFERS = f"{SCHEMA}.conversation_transfers"
+TEAMS = f"{SCHEMA}.routing_teams"
+TEAM_MEMBERS = f"{SCHEMA}.routing_team_members"
+TEAM_ASSIGNMENTS = f"{SCHEMA}.conversation_team_assignments"
 
 
 async def install(url: str, runtime_role: str) -> None:
@@ -338,5 +341,86 @@ async def install(url: str, runtime_role: str) -> None:
                 await connection.exec_driver_sql(f'GRANT SELECT, INSERT ON {TRANSFERS} TO "{runtime_role}"')
                 await connection.exec_driver_sql(
                     f'GRANT UPDATE (released_at, release_reason) ON {TRANSFERS} TO "{runtime_role}"')
+            teams_exist = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{TEAMS}') IS NOT NULL")).scalar_one()
+            if not teams_exist:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {TEAMS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        id uuid NOT NULL,
+                        name text NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 80),
+                        archived boolean NOT NULL DEFAULT false,
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+                        PRIMARY KEY (tenant_id, account_id, id),
+                        FOREIGN KEY (tenant_id, account_id)
+                            REFERENCES public.messenger_accounts (tenant_id, id) ON DELETE CASCADE
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE UNIQUE INDEX uq_routing_team_name ON {TEAMS} (tenant_id, account_id, lower(name))
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {TEAM_MEMBERS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        team_id uuid NOT NULL,
+                        membership_id uuid NOT NULL,
+                        membership_generation bigint NOT NULL CHECK (membership_generation > 0),
+                        PRIMARY KEY (tenant_id, account_id, team_id, membership_id),
+                        FOREIGN KEY (tenant_id, account_id, team_id)
+                            REFERENCES {TEAMS} (tenant_id, account_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, membership_id)
+                            REFERENCES public.memberships (tenant_id, id) ON DELETE CASCADE
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {TEAM_ASSIGNMENTS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        conversation_id uuid NOT NULL,
+                        team_id uuid,
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        PRIMARY KEY (tenant_id, account_id, conversation_id),
+                        FOREIGN KEY (tenant_id, account_id, conversation_id)
+                            REFERENCES public.conversations (tenant_id, account_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, account_id, team_id)
+                            REFERENCES {TEAMS} (tenant_id, account_id, id) ON DELETE SET NULL (team_id)
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE INDEX ix_inbox_team_assignment ON {TEAM_ASSIGNMENTS} (tenant_id, account_id, team_id)
+                    WHERE team_id IS NOT NULL
+                """)
+                for resource, permission in (
+                    (TEAMS, "SELECT, INSERT, UPDATE"), (TEAM_MEMBERS, "SELECT, INSERT, DELETE"),
+                    (TEAM_ASSIGNMENTS, "SELECT, INSERT, UPDATE"),
+                ):
+                    await connection.exec_driver_sql(f"ALTER TABLE {resource} ENABLE ROW LEVEL SECURITY")
+                    await connection.exec_driver_sql(f"ALTER TABLE {resource} FORCE ROW LEVEL SECURITY")
+                    tenant = "tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+                    write_scope = f"""{tenant}
+                        AND account_id = NULLIF(current_setting('app.routing_team_account', true), '')::uuid"""
+                    await connection.exec_driver_sql(f"CREATE POLICY routing_team_read ON {resource} FOR SELECT USING ({tenant})")
+                    await connection.exec_driver_sql(
+                        f"CREATE POLICY routing_team_insert ON {resource} FOR INSERT WITH CHECK ({write_scope})")
+                    if resource == TEAM_MEMBERS:
+                        await connection.exec_driver_sql(
+                            f"CREATE POLICY routing_team_delete ON {resource} FOR DELETE USING ({write_scope})")
+                    else:
+                        await connection.exec_driver_sql(f"CREATE POLICY routing_team_update ON {resource} FOR UPDATE "
+                                                        f"USING ({write_scope}) WITH CHECK ({write_scope})")
+                    await connection.exec_driver_sql(f'GRANT {permission} ON {resource} TO "{runtime_role}"')
+            team_view_exists = (await connection.exec_driver_sql(f"""
+                SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute
+                    WHERE attrelid='{TABLE}'::regclass AND attname='team_id' AND NOT attisdropped)
+            """)).scalar_one()
+            if not team_view_exists:
+                await connection.exec_driver_sql(f"""
+                    ALTER TABLE {TABLE} ADD COLUMN team_id uuid,
+                    ADD FOREIGN KEY (tenant_id, account_id, team_id)
+                        REFERENCES {TEAMS} (tenant_id, account_id, id) ON DELETE SET NULL (team_id)
+                """)
     finally:
         await engine.dispose()
