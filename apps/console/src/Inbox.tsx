@@ -5,6 +5,7 @@ import InboxPresence, { useInboxPresence } from './InboxPresence';
 import InboxTools from './InboxTools';
 import InboxNotes from './InboxNotes';
 import InboxLabels from './InboxLabels';
+import InboxFavorites from './InboxFavorites';
 import InboxReplyInsert from './InboxReplyInsert';
 import InboxSavedViews, { type ViewFilters } from './InboxSavedViews';
 import { type Label, formatter, timezone, uuid, integer, record, label, text as boundedText, date as utcDate, Unconfirmed, plain } from './inboxPrivate';
@@ -93,6 +94,7 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
   const [status, setStatus] = useState('open');
   const [sort, setSort] = useState<'newest' | 'oldest'>('newest');
   const [savedViewsOpen, setSavedViewsOpen] = useState(false);
+  const [favoritesOpen, setFavoritesOpen] = useState(false);
   const [rows, setRows] = useState<Conversation[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState('');
@@ -392,7 +394,12 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
       ))}
       <button className="secondary" type="button" disabled={!account || blocked} aria-expanded={savedViewsOpen}
         onClick={() => setSavedViewsOpen(value => !value)}>{t('Сохранённые представления', 'Saved views')}</button>
+      <button className="secondary" type="button" disabled={!account || blocked} aria-expanded={favoritesOpen}
+        onClick={() => setFavoritesOpen(value => !value)}>{t('Избранное', 'Favorites')}</button>
     </div>
+    {favoritesOpen && account && !blocked && <InboxFavorites account={account} lang={lang}
+      selected={detail?.id ?? ''} request={privateRequest} onOpen={openPrivateThread}
+      navigationDisabled={busy || Boolean(retry)} />}
     {savedViewsOpen && account && !blocked && <InboxSavedViews account={account} lang={lang}
       filters={{queue, status, sort, unread, needsReply, labelId}} request={privateRequest}
       onApply={applySavedView} applyDisabled={busy || Boolean(retry)} />}

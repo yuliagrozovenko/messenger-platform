@@ -10,7 +10,7 @@ from . import inbox_collaboration_models as ic
 from .inbox import read_deadlines
 from .inbox_catalog import catalog_read_scope
 from .inbox_control import MANAGER_ROLES
-from .inbox_views_schema import TABLE
+from .inbox_views_schema import FAVORITES, TABLE
 
 _FIELDS = "id, name, queue, status, sort, unread, needs_reply, label_id, membership_id"
 
@@ -39,10 +39,10 @@ def _view(row, manager):
     return {**values, "scope": "personal" if owner else "team", "can_delete": owner is not None or manager}
 
 
-async def _scope(auth, request, account_id):
+async def _scope(auth, request, account_id, *, resource=TABLE):
     key, member = await catalog_read_scope(auth, request, account_id)
     manager = member["role"] in MANAGER_ROLES
-    if not await auth.session.scalar(text(f"SELECT to_regclass('{TABLE}') IS NOT NULL")):
+    if not await auth.session.scalar(text(f"SELECT to_regclass('{resource}') IS NOT NULL")):
         raise HTTPException(503, "saved_views_not_installed")
     await auth.session.execute(text("""
         SELECT set_config('app.saved_view_account', :account, true),
@@ -55,9 +55,9 @@ async def _scope(auth, request, account_id):
 
 
 def router(authenticate):
-    routes = APIRouter(prefix="/v1/accounts/{account_id}/inbox-views", tags=["Inbox saved views"])
+    routes = APIRouter(prefix="/v1/accounts/{account_id}", tags=["Inbox views and favorites"])
 
-    @routes.get("")
+    @routes.get("/inbox-views")
     async def list_views(account_id: UUID, request: Request, auth=Depends(authenticate)):
         key, member, manager = await _scope(auth, request, account_id)
         rows = (await auth.session.execute(text(
@@ -66,7 +66,7 @@ def router(authenticate):
         await read_deadlines(auth, request, key, member)
         return {"items": [_view(row, manager) for row in rows], "can_share": manager}
 
-    @routes.post("", status_code=201)
+    @routes.post("/inbox-views", status_code=201)
     async def save_view(account_id: UUID, body: SavedView, request: Request, auth=Depends(authenticate)):
         key, member, manager = await _scope(auth, request, account_id)
         team = body.scope == "team"
@@ -109,10 +109,53 @@ def router(authenticate):
         await auth.session.commit()
         return _view(row, manager)
 
-    @routes.delete("/{view_id}", status_code=204)
+    @routes.delete("/inbox-views/{view_id}", status_code=204)
     async def delete_view(account_id: UUID, view_id: UUID, request: Request, auth=Depends(authenticate)):
         key, member, _ = await _scope(auth, request, account_id)
         await auth.session.execute(text(f"DELETE FROM {TABLE} WHERE id=:id"), {"id": view_id})
+        await read_deadlines(auth, request, key, member)
+        await auth.session.commit()
+
+    @routes.get("/inbox-favorites")
+    async def list_favorites(account_id: UUID, request: Request, auth=Depends(authenticate)):
+        key, member, _ = await _scope(auth, request, account_id, resource=FAVORITES)
+        rows = (await auth.session.execute(text(f"""
+            SELECT c.id, c.destination_kind, c.destination_id
+            FROM {FAVORITES} f JOIN public.conversations c
+              ON (c.tenant_id, c.account_id, c.id) = (f.tenant_id, f.account_id, f.conversation_id)
+            ORDER BY coalesce(c.last_activity_at, c.created_at) DESC, c.id DESC
+        """))).mappings().all()
+        await read_deadlines(auth, request, key, member)
+        return {"items": [{"id": row["id"], "destination": {
+            "kind": row["destination_kind"], "id": row["destination_id"]}} for row in rows]}
+
+    @routes.put("/inbox-favorites/{conversation_id}", status_code=204)
+    async def favorite(account_id: UUID, conversation_id: UUID, request: Request, auth=Depends(authenticate)):
+        key, member, _ = await _scope(auth, request, account_id, resource=FAVORITES)
+        params = {"tenant": auth.tenant_id, "account": account_id, "member": member["id"],
+                  "generation": member["access_generation"], "conversation": conversation_id}
+        await auth.session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:resource, 181))"),
+                                   {"resource": f"inbox-favorites:{auth.tenant_id}:{account_id}:{member['id']}"})
+        existing = await auth.session.scalar(text(f"SELECT 1 FROM {FAVORITES} WHERE conversation_id=:conversation"),
+                                             {"conversation": conversation_id})
+        if not existing:
+            if await auth.session.scalar(text(f"SELECT count(*) FROM {FAVORITES}")) >= 100:
+                raise HTTPException(409, "inbox_favorites_limit")
+            created = await auth.session.scalar(text(f"""
+                INSERT INTO {FAVORITES} (tenant_id, account_id, membership_id, membership_generation, conversation_id)
+                SELECT tenant_id, account_id, :member, :generation, id FROM public.conversations
+                WHERE tenant_id=:tenant AND account_id=:account AND id=:conversation
+                RETURNING conversation_id
+            """), params)
+            if created is None:
+                raise HTTPException(404, "not_found")
+        await read_deadlines(auth, request, key, member)
+        await auth.session.commit()
+
+    @routes.delete("/inbox-favorites/{conversation_id}", status_code=204)
+    async def unfavorite(account_id: UUID, conversation_id: UUID, request: Request, auth=Depends(authenticate)):
+        key, member, _ = await _scope(auth, request, account_id, resource=FAVORITES)
+        await auth.session.execute(text(f"DELETE FROM {FAVORITES} WHERE conversation_id=:id"), {"id": conversation_id})
         await read_deadlines(auth, request, key, member)
         await auth.session.commit()
 

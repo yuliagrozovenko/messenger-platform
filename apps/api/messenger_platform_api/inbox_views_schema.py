@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 SCHEMA = "messenger_inbox_views"
 TABLE = f"{SCHEMA}.saved_views"
+FAVORITES = f"{SCHEMA}.favorites"
 
 
 async def install(url: str, runtime_role: str) -> None:
@@ -17,48 +18,72 @@ async def install(url: str, runtime_role: str) -> None:
             revisions = (await connection.exec_driver_sql("SELECT version_num FROM public.alembic_version")).scalars().all()
             if revisions not in (["0030"], ["0031"]):
                 raise ValueError("saved_views_requires_core_checkpoint")
-            exists = (await connection.exec_driver_sql(f"SELECT to_regclass('{TABLE}') IS NOT NULL")).scalar_one()
-            if exists:
-                return
             await connection.exec_driver_sql(f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}")
-            await connection.exec_driver_sql(f"""
-                CREATE TABLE {TABLE} (
-                    tenant_id uuid NOT NULL,
-                    account_id uuid NOT NULL,
-                    id uuid NOT NULL,
-                    membership_id uuid,
-                    membership_generation bigint,
-                    name text NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 80),
-                    queue text NOT NULL CHECK (queue IN ('all', 'mine', 'unassigned')),
-                    status text CHECK (status IN ('open', 'resolved')),
-                    sort text NOT NULL CHECK (sort IN ('newest', 'oldest')),
-                    unread boolean NOT NULL,
-                    needs_reply boolean NOT NULL,
-                    label_id uuid,
-                    PRIMARY KEY (tenant_id, account_id, id),
-                    CHECK ((membership_id IS NULL AND membership_generation IS NULL)
-                        OR (membership_id IS NOT NULL AND membership_generation IS NOT NULL AND membership_generation > 0)),
-                    FOREIGN KEY (tenant_id, account_id) REFERENCES public.messenger_accounts (tenant_id, id) ON DELETE CASCADE,
-                    FOREIGN KEY (tenant_id, membership_id) REFERENCES public.memberships (tenant_id, id) ON DELETE CASCADE,
-                    FOREIGN KEY (tenant_id, account_id, label_id) REFERENCES public.inbox_labels (tenant_id, account_id, id)
-                        ON DELETE SET NULL (label_id)
-                )
-            """)
-            await connection.exec_driver_sql(f"ALTER TABLE {TABLE} ENABLE ROW LEVEL SECURITY")
-            await connection.exec_driver_sql(f"ALTER TABLE {TABLE} FORCE ROW LEVEL SECURITY")
-            tenant = "NULLIF(current_setting('app.tenant_id', true), '')::uuid"
-            account = "NULLIF(current_setting('app.saved_view_account', true), '')::uuid"
-            member = "NULLIF(current_setting('app.saved_view_member', true), '')::uuid"
-            generation = "NULLIF(current_setting('app.saved_view_generation', true), '')::bigint"
-            manager = "current_setting('app.saved_view_manager', true) = 'true'"
-            base = f"tenant_id = {tenant} AND account_id = {account}"
-            personal = f"membership_id = {member} AND membership_generation = {generation}"
-            visible = f"{base} AND (membership_id IS NULL OR ({personal}))"
-            writable = f"{base} AND ((membership_id IS NULL AND {manager}) OR ({personal}))"
-            await connection.exec_driver_sql(f"CREATE POLICY read_views ON {TABLE} FOR SELECT USING ({visible})")
-            await connection.exec_driver_sql(f"CREATE POLICY add_views ON {TABLE} FOR INSERT WITH CHECK ({writable})")
-            await connection.exec_driver_sql(f"CREATE POLICY delete_views ON {TABLE} FOR DELETE USING ({writable})")
-            await connection.exec_driver_sql(f'GRANT USAGE ON SCHEMA {SCHEMA} TO "{runtime_role}"')
-            await connection.exec_driver_sql(f'GRANT SELECT, INSERT, DELETE ON {TABLE} TO "{runtime_role}"')
+            exists = (await connection.exec_driver_sql(f"SELECT to_regclass('{TABLE}') IS NOT NULL")).scalar_one()
+            if not exists:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {TABLE} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        id uuid NOT NULL,
+                        membership_id uuid,
+                        membership_generation bigint,
+                        name text NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 80),
+                        queue text NOT NULL CHECK (queue IN ('all', 'mine', 'unassigned')),
+                        status text CHECK (status IN ('open', 'resolved')),
+                        sort text NOT NULL CHECK (sort IN ('newest', 'oldest')),
+                        unread boolean NOT NULL,
+                        needs_reply boolean NOT NULL,
+                        label_id uuid,
+                        PRIMARY KEY (tenant_id, account_id, id),
+                        CHECK ((membership_id IS NULL AND membership_generation IS NULL)
+                            OR (membership_id IS NOT NULL AND membership_generation IS NOT NULL AND membership_generation > 0)),
+                        FOREIGN KEY (tenant_id, account_id) REFERENCES public.messenger_accounts (tenant_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, membership_id) REFERENCES public.memberships (tenant_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, account_id, label_id) REFERENCES public.inbox_labels (tenant_id, account_id, id)
+                            ON DELETE SET NULL (label_id)
+                    )
+                """)
+                await connection.exec_driver_sql(f"ALTER TABLE {TABLE} ENABLE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(f"ALTER TABLE {TABLE} FORCE ROW LEVEL SECURITY")
+                tenant = "NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+                account = "NULLIF(current_setting('app.saved_view_account', true), '')::uuid"
+                member = "NULLIF(current_setting('app.saved_view_member', true), '')::uuid"
+                generation = "NULLIF(current_setting('app.saved_view_generation', true), '')::bigint"
+                manager = "current_setting('app.saved_view_manager', true) = 'true'"
+                base = f"tenant_id = {tenant} AND account_id = {account}"
+                personal = f"membership_id = {member} AND membership_generation = {generation}"
+                visible = f"{base} AND (membership_id IS NULL OR ({personal}))"
+                writable = f"{base} AND ((membership_id IS NULL AND {manager}) OR ({personal}))"
+                await connection.exec_driver_sql(f"CREATE POLICY read_views ON {TABLE} FOR SELECT USING ({visible})")
+                await connection.exec_driver_sql(f"CREATE POLICY add_views ON {TABLE} FOR INSERT WITH CHECK ({writable})")
+                await connection.exec_driver_sql(f"CREATE POLICY delete_views ON {TABLE} FOR DELETE USING ({writable})")
+                await connection.exec_driver_sql(f'GRANT USAGE ON SCHEMA {SCHEMA} TO "{runtime_role}"')
+                await connection.exec_driver_sql(f'GRANT SELECT, INSERT, DELETE ON {TABLE} TO "{runtime_role}"')
+            favorites_exist = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{FAVORITES}') IS NOT NULL")).scalar_one()
+            if not favorites_exist:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {FAVORITES} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        membership_id uuid NOT NULL,
+                        membership_generation bigint NOT NULL CHECK (membership_generation > 0),
+                        conversation_id uuid NOT NULL,
+                        PRIMARY KEY (tenant_id, account_id, membership_id, membership_generation, conversation_id),
+                        FOREIGN KEY (tenant_id, membership_id) REFERENCES public.memberships (tenant_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, account_id, conversation_id)
+                            REFERENCES public.conversations (tenant_id, account_id, id) ON DELETE CASCADE
+                    )
+                """)
+                await connection.exec_driver_sql(f"ALTER TABLE {FAVORITES} ENABLE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(f"ALTER TABLE {FAVORITES} FORCE ROW LEVEL SECURITY")
+                scope = """tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+                    AND account_id = NULLIF(current_setting('app.saved_view_account', true), '')::uuid
+                    AND membership_id = NULLIF(current_setting('app.saved_view_member', true), '')::uuid
+                    AND membership_generation = NULLIF(current_setting('app.saved_view_generation', true), '')::bigint"""
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY personal_favorites ON {FAVORITES} USING ({scope}) WITH CHECK ({scope})")
+                await connection.exec_driver_sql(f'GRANT SELECT, INSERT, DELETE ON {FAVORITES} TO "{runtime_role}"')
     finally:
         await engine.dispose()

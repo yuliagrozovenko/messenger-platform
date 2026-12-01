@@ -41,3 +41,21 @@ async def test_personal_and_team_views_are_durable_and_role_scoped(control_case)
     assert (await first.delete(f"{path}/{private['id']}")).status_code == 204
     assert (await first.get(path)).json()["items"] == []
     assert (await first.get(f"/v1/accounts/{uuid4()}/inbox-views")).status_code == 404
+
+
+async def test_favorites_are_private_and_retry_safe(control_case):
+    case = control_case
+    first, second = case.operators
+    path = f"/v1/accounts/{case.account_id}/inbox-favorites"
+    favorite = f"{path}/{case.conversation_id}"
+    assert (await first.put(favorite)).status_code == 204
+    assert (await first.put(favorite)).status_code == 204
+    await case.login(first, case.operator_emails[0])
+    items = (await first.get(path)).json()["items"]
+    assert [row["id"] for row in items] == [str(case.conversation_id)]
+    assert (await second.get(path)).json()["items"] == []
+    assert (await second.delete(favorite)).status_code == 204
+    assert (await first.get(path)).json()["items"] == items
+    assert (await first.delete(favorite)).status_code == 204
+    assert (await first.delete(favorite)).status_code == 204
+    assert (await first.get(path)).json()["items"] == []

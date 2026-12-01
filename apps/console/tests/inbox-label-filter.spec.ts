@@ -117,3 +117,25 @@ test('saved views load, save current filters and restore them on demand', async 
       && request.query.get('status') === 'open' && request.query.get('needs_reply') === 'true',
   )).toBe(true);
 });
+
+test('Inbox opens a saved favorite after the conversation selection is cleared', async ({ page }) => {
+  const { state } = await collaborationBackend(page, 'operator');
+  let favorites: { id: string; destination: typeof state.thread.destination }[] = [];
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-favorites**`, async route => {
+    const method = route.request().method();
+    if (method === 'GET') return route.fulfill({ json: { items: favorites } });
+    favorites = method === 'PUT' ? [{ id: state.thread.id, destination: state.thread.destination }] : [];
+    return route.fulfill({ status: 204 });
+  });
+  await openInbox(page);
+  await page.getByRole('button', {name:'Избранное', exact:true}).click();
+  const panel = page.getByRole('region', {name:'Избранные диалоги', exact:true});
+  await panel.getByRole('button', {name:'Добавить открытый диалог', exact:true}).click();
+  const linkName = `${state.thread.destination.kind}:${state.thread.destination.id}`;
+  await expect(panel.getByRole('button', {name:linkName, exact:true})).toBeVisible();
+
+  await page.reload();
+  await page.getByRole('button', {name:'Избранное', exact:true}).click();
+  await panel.getByRole('button', {name:linkName, exact:true}).click();
+  await expect(page.getByRole('region', {name:'Переписка диалога', exact:true})).toContainText('Live customer text');
+});
