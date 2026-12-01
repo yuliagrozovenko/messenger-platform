@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import IdentityPanel, { type UserSession } from './IdentityPanel';
+import IdentityPanel, { type UserSession, type WorkspaceContext } from './IdentityPanel';
 import Inbox from './Inbox';
 import Billing from './Billing';
 import ConsoleShell from './ConsoleShell';
@@ -23,14 +23,13 @@ function arrayOf<T>(value: unknown): T[] {
 function App() {
   const [lang,setLang]=useState<Lang>('ru'); const t=copy[lang];
   const [key,setKey]=useState(''); const [draftKey,setDraftKey]=useState('');
-  const [session,setSession]=useState<UserSession|null>(null);const [identityOpen,setIdentityOpen]=useState(false);
+  const [session,setSession]=useState<UserSession|null>(null);const [identityOpen,setIdentityOpen]=useState(true);
   const [managingIdentity,setManagingIdentity]=useState(false);
   const [bootstrap,setBootstrap]=useState<'checking'|'anonymous'|'authenticated'|'unavailable'|'reauthenticate'>('checking');
   const [restoreView,setRestoreView]=useState<WorkspaceView>('access');
-  const [hasMessageConsole,setHasMessageConsole]=useState(false);
   const [consoleView,setConsoleView]=useState<'messages'|'inbox'|'billing'>('messages');
-  const inboxEnabled=Boolean(session&&['owner','admin','supervisor','operator'].includes(session.role??''));
-  const billingEnabled=Boolean(session&&['owner','admin','billing_viewer'].includes(session.role??'')&&(session.role!=='owner'||session.mfaVerified));
+  const inboxEnabled=Boolean(session?.workspaceId&&session.accountId&&['owner','admin','supervisor','operator'].includes(session.role??'')&&(session.role!=='owner'||session.mfaVerified));
+  const billingEnabled=Boolean(session?.workspaceId&&['owner','admin','billing_viewer'].includes(session.role??'')&&(session.role!=='owner'||session.mfaVerified));
   const [accounts,setAccounts]=useState<Account[]>([]); const [account,setAccount]=useState('');
   const [messages,setMessages]=useState<Message[]>([]); const [usage,setUsage]=useState<Record<string,unknown>|null>(null);
   const [destination,setDestination]=useState('synthetic-chat-1'); const [body,setBody]=useState(''); const [reference,setReference]=useState('');
@@ -56,13 +55,21 @@ function App() {
   }
   useEffect(()=>{void restoreSession();return()=>{bootstrapAbort.current?.abort();epoch.current++}},[]);
   function useAnonymousMode(identity:boolean){
-    epoch.current++;bootstrapAbort.current?.abort();setBootstrap('anonymous');setConsoleView('messages');setIdentityOpen(identity);setSession(null);setKey('');setManagingIdentity(false);setHasMessageConsole(false);setError('');
+    epoch.current++;bootstrapAbort.current?.abort();setBootstrap('anonymous');setConsoleView('messages');setIdentityOpen(identity);setSession(null);setKey('');setManagingIdentity(false);setError('');
+  }
+  function signIn(value: UserSession) {
+    epoch.current++;bootstrapAbort.current?.abort();setBootstrap('authenticated');setSession(value);
+    setKey('__cookie_session__');setIdentityOpen(false);setManagingIdentity(true);setRestoreView('access');setError('');
+  }
+  function changeWorkspace(context: WorkspaceContext) {
+    setSession(value => value ? {...value,...context} : value);
+    setAccount(context.accountId??'');
   }
   function openConsole(value:UserSession){
     epoch.current++;bootstrapAbort.current?.abort();setBootstrap('authenticated');setSession(value);setKey('__cookie_session__');
     setAccounts([]);setAccount(value.accountId??'');setMessages([]);setUsage(null);setLast(null);setError('');setNotice('');
     const view=value.consoleView==='billing'?'billing':value.consoleView==='inbox'?'inbox':'messages';setConsoleView(view);
-    setManagingIdentity(false);setIdentityOpen(false);setHasMessageConsole(true);setRestoreView('access');
+    setManagingIdentity(false);setIdentityOpen(false);setRestoreView('access');
     saveWorkspaceLocation(value.workspaceId,value.accountId,view);
   }
   function navigate(view: WorkspaceView) {
@@ -114,18 +121,16 @@ function App() {
       setNotice(`${t.accepted} · ${data.message_id}`);if(!repeat)setBody('');await refresh();
     } catch(e) {if(scope===epoch.current)setError((e as Error).message);} finally {if(scope===epoch.current)setBusy(false);}
   }
-  async function logout(){const scope=++epoch.current;bootstrapAbort.current?.abort();if(session){setBusy(true);try{const response=await fetch('/v1/auth/logout',{method:'POST',credentials:'same-origin',headers:{'X-CSRF-Token':session.csrf}});if(!response.ok&&response.status!==401)throw new Error('session_revocation_failed')}catch{setError(lang==='ru'?'Не удалось отозвать сессию. Повторите выход.':'Session revocation failed. Retry sign out.');setBusy(false);return}}if(scope!==epoch.current)return;setBootstrap('anonymous');setConsoleView('messages');setHasMessageConsole(false);saveWorkspaceLocation();setSession(null);setKey('');setDraftKey('');setAccounts([]);setAccount('');setMessages([]);setUsage(null);setLast(null);setError('');setNotice('');setBody('');setBusy(false);setIdentityOpen(false);setManagingIdentity(false);}
-  function chooseAccount(id:string){epoch.current++;setAccount(id);setLast(null);setMessages([]);setNotice('');setError('');setBusy(false);if(session)saveWorkspaceLocation(session.workspaceId,id,managingIdentity?'access':consoleView);}
+  async function logout(){const scope=++epoch.current;bootstrapAbort.current?.abort();if(session){setBusy(true);try{const response=await fetch('/v1/auth/logout',{method:'POST',credentials:'same-origin',headers:{'X-CSRF-Token':session.csrf}});if(!response.ok&&response.status!==401)throw new Error('session_revocation_failed')}catch{setError(lang==='ru'?'Не удалось отозвать сессию. Повторите выход.':'Session revocation failed. Retry sign out.');setBusy(false);return}}if(scope!==epoch.current)return;setBootstrap('anonymous');setConsoleView('messages');saveWorkspaceLocation();setSession(null);setKey('');setDraftKey('');setAccounts([]);setAccount('');setMessages([]);setUsage(null);setLast(null);setError('');setNotice('');setBody('');setBusy(false);setIdentityOpen(Boolean(session));setManagingIdentity(false);}
+  function chooseAccount(id:string){epoch.current++;setAccount(id);setLast(null);setMessages([]);setNotice('');setError('');setBusy(false);if(session){setSession({...session,accountId:id});saveWorkspaceLocation(session.workspaceId,id,managingIdentity?'access':consoleView);}}
   function chooseConsoleView(view:'messages'|'inbox'|'billing'){epoch.current++;setConsoleView(view);setMessages([]);setUsage(null);setLast(null);setBody('');setNotice('');setError('');setBusy(false);if(session)saveWorkspaceLocation(session.workspaceId,account,view);}
-  function identitySignedOut(){epoch.current++;bootstrapAbort.current?.abort();setBootstrap('anonymous');setConsoleView('messages');setHasMessageConsole(false);saveWorkspaceLocation();setSession(null);setKey('');setDraftKey('');setAccounts([]);setAccount('');setMessages([]);setUsage(null);setLast(null);setError('');setNotice('');setBody('');setBusy(false);setIdentityOpen(true);setManagingIdentity(false);}
+  function identitySignedOut(){epoch.current++;bootstrapAbort.current?.abort();setBootstrap('anonymous');setConsoleView('messages');saveWorkspaceLocation();setSession(null);setKey('');setDraftKey('');setAccounts([]);setAccount('');setMessages([]);setUsage(null);setLast(null);setError('');setNotice('');setBody('');setBusy(false);setIdentityOpen(true);setManagingIdentity(false);}
   function identitySessionRenewed(csrf:string,sessionId?:string,status?:Partial<UserSession>){epoch.current++;setSession(value=>value?{...value,csrf,sessionId:sessionId??value.sessionId,mfaVerified:true,mfaEnrolled:true,mfaEnrollmentExpiresAt:null,...status}:null);setBusy(false);}
   const currentView = key ? (managingIdentity ? 'access' : consoleView) : undefined;
   const views: WorkspaceView[] = [];
-  if (!session || hasMessageConsole) {
-    if (!session || inboxEnabled) views.push('messages');
-    if (inboxEnabled) views.push('inbox');
-    if (billingEnabled) views.push('billing');
-  }
+  if (!session || inboxEnabled) views.push('messages');
+  if (inboxEnabled) views.push('inbox');
+  if (billingEnabled) views.push('billing');
   if (session) views.push('access');
   return <ConsoleShell lang={lang} onLanguage={()=>setLang(lang==='ru'?'en':'ru')}
     view={currentView} workspace={session?.workspaceName} email={session?.email}
@@ -133,7 +138,9 @@ function App() {
       {currentView==='messages'&&<><div className="intro"><div><h1>{t.title}</h1><p>{t.subtitle}</p></div><button className="secondary" onClick={()=>void refresh()} disabled={busy}>↻ {t.refresh}</button></div>
       <div className="banner"><span className="banner-icon" aria-hidden="true">◇</span><p>{t.warning}</p></div></>}
       {bootstrap==='reauthenticate'&&<div className="feedback error" role="status">{lang==='ru'?'Эта сессия создана до поддержки восстановления. Для продолжения войдите снова; выход на сервере не выполнялся.':'This session predates session restoration. Sign in again to continue; the server session has not been signed out.'}</div>}
-      {(bootstrap==='checking'||bootstrap==='unavailable')?<section className="panel signin" aria-label={lang==='ru'?'Проверка сессии':'Session check'}><h2>{bootstrap==='checking'?(lang==='ru'?'Проверяем сессию…':'Checking session…'):(lang==='ru'?'Не удалось проверить сессию':'Could not check the session')}</h2><p>{lang==='ru'?'Состояние входа пока не подтверждено. Можно повторить проверку или выбрать способ входа.':'The sign-in state is not yet confirmed. Retry the check or choose a sign-in method.'}</p><button className="secondary" disabled={bootstrap==='checking'} onClick={()=>void restoreSession()}>{lang==='ru'?'Повторить проверку сессии':'Retry session check'}</button><button className="quiet" onClick={()=>useAnonymousMode(false)}>{lang==='ru'?'Использовать API key':'Use API key'}</button><button className="quiet" onClick={()=>useAnonymousMode(true)}>{lang==='ru'?'Войти с паролем':'Sign in with password'}</button></section>:managingIdentity&&session?<IdentityPanel lang={lang} initialSession={session} onSignedOut={identitySignedOut} onSessionRenewed={identitySessionRenewed} restoreView={restoreView} onOpen={openConsole}/>:!key?<><div className="auth-choice"><button className={!identityOpen?'selected':''} onClick={()=>useAnonymousMode(false)}>API key</button><button className={identityOpen?'selected':''} onClick={()=>useAnonymousMode(true)}>{lang==='ru'?'Вход и регистрация':'Sign in & register'}</button></div>{identityOpen?<IdentityPanel lang={lang} onOpen={openConsole}/>:<section className="panel signin"><h2>{t.connect}</h2><p className="muted">{t.keyHint}</p><form onSubmit={e=>{e.preventDefault();epoch.current++;bootstrapAbort.current?.abort();setBootstrap('anonymous');saveWorkspaceLocation();setSession(null);setKey(draftKey);setDraftKey('')}}><label>{t.key}<input required type="password" autoComplete="off" value={draftKey} onChange={e=>setDraftKey(e.target.value)} placeholder="mp_…"/></label><button className="primary" type="submit">{t.connect} →</button></form></section>}</>:<>
+      {(bootstrap==='checking'||bootstrap==='unavailable')?<section className="panel signin" aria-label={lang==='ru'?'Проверка сессии':'Session check'}><h2>{bootstrap==='checking'?(lang==='ru'?'Проверяем сессию…':'Checking session…'):(lang==='ru'?'Не удалось проверить сессию':'Could not check the session')}</h2><p>{lang==='ru'?'Состояние входа пока не подтверждено. Можно повторить проверку или выбрать способ входа.':'The sign-in state is not yet confirmed. Retry the check or choose a sign-in method.'}</p><button className="secondary" disabled={bootstrap==='checking'} onClick={()=>void restoreSession()}>{lang==='ru'?'Повторить проверку сессии':'Retry session check'}</button><button className="quiet" onClick={()=>useAnonymousMode(false)}>{lang==='ru'?'Использовать API key':'Use API key'}</button><button className="quiet" onClick={()=>useAnonymousMode(true)}>{lang==='ru'?'Войти с паролем':'Sign in with password'}</button></section>:managingIdentity&&session?<IdentityPanel lang={lang} initialSession={session} onSignedOut={identitySignedOut} onSessionRenewed={identitySessionRenewed} restoreView={restoreView}
+        onAuthenticated={signIn} onWorkspaceChange={changeWorkspace} onOpen={openConsole}/>:!key?<><div className="auth-choice"><button aria-pressed={identityOpen} className={identityOpen?'selected':''} onClick={()=>useAnonymousMode(true)}>{lang==='ru'?'Вход и регистрация':'Sign in & register'}</button><button aria-pressed={!identityOpen} className={!identityOpen?'selected':''} onClick={()=>useAnonymousMode(false)}>API key</button></div>{identityOpen?<IdentityPanel lang={lang} onOpen={openConsole} onAuthenticated={signIn}
+        onWorkspaceChange={changeWorkspace} onSignedOut={identitySignedOut} onSessionRenewed={identitySessionRenewed}/>:<section className="panel signin"><h2>{t.title}</h2><p className="muted">{t.keyHint}</p><form onSubmit={e=>{e.preventDefault();epoch.current++;bootstrapAbort.current?.abort();setBootstrap('anonymous');saveWorkspaceLocation();setSession(null);setKey(draftKey);setDraftKey('')}}><label>{t.key}<input required type="password" autoComplete="off" value={draftKey} onChange={e=>setDraftKey(e.target.value)} placeholder="mp_…"/></label><button className="primary" type="submit">{t.connect} →</button></form></section>}</>:<>
       {consoleView==='billing'&&billingEnabled&&session?<Billing key={`${session.workspaceId}:${session.sessionId??session.userId??''}:${session.csrf}`} lang={lang} workspace={session.workspaceId} csrf={session.csrf} sessionId={session.sessionId??session.userId??''} onSessionInvalid={identitySignedOut}/>:consoleView==='inbox'&&inboxEnabled&&session?<Inbox key={`${session.workspaceId}:${account}:${session.sessionId??session.userId??''}:${session.csrf}`} lang={lang} workspace={session.workspaceId} account={account} csrf={session.csrf} sessionId={session.sessionId??session.userId??''} locale={session.locale} userTimezone={session.timezone} role={session.role} accounts={accounts} onAccountChange={chooseAccount} onSessionInvalid={identitySignedOut}/>:<>
       <div className="stats"><div className="stat"><span>{t.accounts}</span><strong>{accounts.length.toString().padStart(2,'0')}</strong><small>simulator</small></div><div className="stat"><span>{t.history}</span><strong>{messages.length.toString().padStart(2,'0')}</strong><small>{t.note}</small></div><div className="stat"><span>{t.channels}</span><strong>MAX <span className="plus">+ WhatsApp</span></strong><small className="amber">{t.gate}</small></div></div>
       <div className="columns"><section className="panel history"><div className="panel-title"><h2>{t.history}</h2><span className="count">{messages.length}</span></div><div className="table-wrap"><table><thead><tr><th>{t.content}</th><th>{t.state}</th><th>{t.time}</th></tr></thead><tbody>{messages.map(m=><tr key={m.id ?? m.message_id}><td><p className="message-text">{m.content?.text ?? m.text ?? '—'}</p><code>{(m.id??m.message_id??'').slice(0,12)}</code></td><td><span className={`state ${m.status}`}>{m.status}</span><small className="synthetic">synthetic</small></td><td className="time">{m.created_at?new Date(m.created_at).toLocaleString(lang==='ru'?'ru-RU':'en-US'): '—'}</td></tr>)}</tbody></table></div>{!messages.length&&<div className="empty"><span>↗</span><h3>{t.empty}</h3><p>{t.note}</p></div>}</section>

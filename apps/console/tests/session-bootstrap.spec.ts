@@ -65,7 +65,7 @@ test('reload restores validated workspace/account and sends with recovered CSRF,
   expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0]);
   expect(page.url()).not.toContain(CSRF);
   await page.getByRole('button', { name: 'Выйти', exact: true }).click();
-  await expect(page.getByLabel('Ключ API тестового пространства', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Войти →', exact: true })).toBeVisible();
   expect(new URL(page.url()).search).toBe('');
 });
 
@@ -140,7 +140,7 @@ test('late workspace restoration cannot repopulate identity after header logout'
   await page.goto(location());
   await expect.poll(() => Boolean(state.heldWorkspaces)).toBeTruthy();
   await page.getByRole('button', { name: 'Выйти', exact: true }).click();
-  await expect(page.getByLabel('Ключ API тестового пространства', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Войти →', exact: true })).toBeVisible();
   await state.heldWorkspaces!.fulfill({ json: { items: [{ id: WORKSPACE, name: 'Late old workspace', region: 'local', role: 'owner' }] } });
   await settle(page);
   await expect(page.getByText('restored@example.com', { exact: true })).toHaveCount(0);

@@ -14,7 +14,20 @@ type Scope = { session: number; workspace: number };
 class ContextChanged extends Error {}
 class IdentityFailure extends Error { constructor(message:string,readonly uncertain=false){super(message)} }
 
-export default function IdentityPanel({lang,onOpen,initialSession,onSignedOut,onSessionRenewed,restoreView='access'}:{lang:'ru'|'en';onOpen:(session:UserSession)=>void;initialSession?:UserSession;onSignedOut?:()=>void;onSessionRenewed?:(csrf:string,sessionId?:string,status?:Partial<UserSession>)=>void;restoreView?:WorkspaceView}) {
+export type WorkspaceContext = Pick<UserSession, 'workspaceId' | 'workspaceName' | 'accountId' | 'role'>;
+
+type Props = {
+  lang: 'ru' | 'en';
+  onOpen: (session: UserSession) => void;
+  onAuthenticated: (session: UserSession) => void;
+  onWorkspaceChange: (workspace: WorkspaceContext) => void;
+  initialSession?: UserSession;
+  onSignedOut: () => void;
+  onSessionRenewed: (csrf: string, sessionId?: string, status?: Partial<UserSession>) => void;
+  restoreView?: WorkspaceView;
+};
+
+export default function IdentityPanel({lang,onOpen,onAuthenticated,onWorkspaceChange,initialSession,onSignedOut,onSessionRenewed,restoreView='access'}: Props) {
   const t=(ru:string,en:string)=>lang==='ru'?ru:en;
   const [mode,setMode]=useState<'login'|'register'|'verify'|'reset'|'reset-complete'>('login');
   const [email,setEmail]=useState(initialSession?.email??'');const [password,setPassword]=useState('');const [otp,setOtp]=useState('');
@@ -86,16 +99,19 @@ export default function IdentityPanel({lang,onOpen,initialSession,onSignedOut,on
   async function chooseWorkspace(id:string,choices=workspaces,preferredAccount='',loadAccounts=true){
     const selected=choices.find(item=>item.id===id);const next=selected?id:'';
     const version=++workspaceVersion.current;setWorkspace(next);setAccounts([]);setAccount('');setKeySecret('');clearRecoverySecrets();
+    const context = { workspaceId: next, workspaceName: selected?.name, role: selected?.role };
+    onWorkspaceChange({ ...context, accountId: '' });
     saveWorkspaceLocation(next);
     if(id&&!selected)setNotice(t('Пространство из ссылки недоступно. Выберите доступное пространство.','The linked workspace is unavailable. Select an accessible workspace.'));
     if(loadAccounts&&next&&selected?.role!=='billing_viewer'&&(selected?.role!=='owner'||mfaVerified.current)){
       const rows:Account[]=(await api('/v1/accounts','GET',undefined,next)).items;if(version!==workspaceVersion.current)return '';
       const chosen=rows.some(item=>item.id===preferredAccount)?preferredAccount:rows[0]?.id??'';
-      setAccounts(rows);setAccount(chosen);saveWorkspaceLocation(next,chosen);return chosen;
+      setAccounts(rows);setAccount(chosen);onWorkspaceChange({...context, accountId: chosen});
+      saveWorkspaceLocation(next,chosen);return chosen;
     }
     return '';
   }
-  function clearIdentity(){sessionVersion.current++;workspaceVersion.current++;operationVersion.current++;busyRef.current=false;sessionId.current='';userId.current='';userLocale.current=undefined;userTimezone.current=undefined;mfaVerified.current=false;saveWorkspaceLocation();setBusy(false);setLogged(false);setCsrf('');setPassword('');setOtp('');setVerification('');setResetToken('');setQr('');setMfa(false);setMfaEnrolled(false);setMfaPending(null);setWorkspace('');setWorkspaces([]);setAccounts([]);setAccount('');setKeySecret('');setMode('login');setLoginFactor('otp');clearRecoverySecrets();setReplacement(null);setRecoveryWindow(null);setRecoveryRemaining(null);setAuthenticationMethod('password');onSignedOut?.()}
+  function clearIdentity(){sessionVersion.current++;workspaceVersion.current++;operationVersion.current++;busyRef.current=false;sessionId.current='';userId.current='';userLocale.current=undefined;userTimezone.current=undefined;mfaVerified.current=false;saveWorkspaceLocation();setBusy(false);setLogged(false);setCsrf('');setPassword('');setOtp('');setVerification('');setResetToken('');setQr('');setMfa(false);setMfaEnrolled(false);setMfaPending(null);setWorkspace('');setWorkspaces([]);setAccounts([]);setAccount('');setKeySecret('');setMode('login');setLoginFactor('otp');clearRecoverySecrets();setReplacement(null);setRecoveryWindow(null);setRecoveryRemaining(null);setAuthenticationMethod('password');onSignedOut()}
   useEffect(()=>{mounted.current=true;if(initialSession)void perform(async()=>{
     const me=await api('/v1/auth/me');
     if(initialSession.sessionId&&me.session_id!==initialSession.sessionId){clearIdentity();setNotice(t('Сессия изменилась. Войдите снова.','The session changed. Sign in again.'));return}
@@ -139,10 +155,16 @@ export default function IdentityPanel({lang,onOpen,initialSession,onSignedOut,on
     if(mode==='verify') {await api('/v1/auth/verify-email','POST',{token:verification});setVerification('');setMode('login');setNotice(t('Email подтверждён. Войдите с паролем.','Email verified. Sign in with your password.'));return}
     if(mode==='reset') {await api('/v1/auth/password-reset','POST',{email});setMode('reset-complete');setPassword('');setNotice(t('Если аккаунт существует, инструкция появится в локальной почте после обработки.','If the account exists, a reset instruction will appear in local mail after processing.'));return}
     if(mode==='reset-complete'){await api('/v1/auth/password-reset/complete','POST',{token:resetToken,password});clearIdentity();setNotice(t('Пароль изменён. Все прежние сессии завершены. Войдите снова.','Password changed. All previous sessions were revoked. Sign in again.'));return}
-    const data=await api('/v1/auth/login','POST',{email,password,...(loginFactor==='recovery'?{recovery_code:recoveryCode}:otp?{otp}:{})});sessionVersion.current++;setCsrf(data.csrf_token);applyIdentityStatus(data);setPassword('');setOtp('');setRecoveryCode('');setLogged(true);const rows=await loadWorkspaces();const location=readWorkspaceLocation();if(location.workspaceId)await chooseWorkspace(location.workspaceId,rows,location.accountId);
+    const data=await api('/v1/auth/login','POST',{email,password,...(loginFactor==='recovery'?{recovery_code:recoveryCode}:otp?{otp}:{})});
+    if (typeof data.csrf_token !== 'string' || !data.csrf_token) {
+      throw new IdentityFailure(t('Сервер не подтвердил вход.','The server did not confirm sign-in.'), true);
+    }
+    const location=readWorkspaceLocation();
+    onAuthenticated({workspaceId:location.workspaceId,accountId:location.accountId,csrf:data.csrf_token,
+      email,sessionId:data.session_id,...statusProps(data)});
   }
   function statusProps(data:IdentityStatus):Partial<UserSession>{return {...(data.id?{userId:data.id}:{}),...(typeof data.locale==='string'?{locale:data.locale}:{}),...(typeof data.timezone==='string'?{timezone:data.timezone}:{}),mfaVerified:data.mfa_verified,mfaEnrolled:data.mfa_enrolled??data.mfa_verified,mfaEnrollmentExpiresAt:data.mfa_enrollment_expires_at??null,authenticationMethod:data.authentication_method,recoveryCodesRemaining:data.recovery_codes_remaining,recoveryReplacementExpiresAt:data.recovery_replacement_expires_at??null,mfaReplacement:data.mfa_replacement??null}}
-  function renewSession(data:IdentityStatus&{csrf_token:string}){sessionVersion.current++;clearRecoverySecrets();setCsrf(data.csrf_token);applyIdentityStatus(data);onSessionRenewed?.(data.csrf_token,data.session_id,statusProps(data));setQr('');setOtp('')}
+  function renewSession(data:IdentityStatus&{csrf_token:string}){sessionVersion.current++;clearRecoverySecrets();setCsrf(data.csrf_token);applyIdentityStatus(data);onSessionRenewed(data.csrf_token,data.session_id,statusProps(data));setQr('');setOtp('')}
   async function mfaMutation(path:string,body:unknown){
     try{return await api(path,'POST',body,'')}
     catch(cause){if(cause instanceof IdentityFailure&&cause.uncertain)throw new IdentityFailure(t('Результат изменения MFA неизвестен. Обновите страницу, чтобы проверить сессию, прежде чем повторять изменение. Одноразовые коды из потерянного ответа восстановить нельзя.','The MFA change outcome is unknown. Reload to check your session before repeating the change. One-time codes from a lost response cannot be recovered.'));throw cause}
@@ -233,7 +255,7 @@ export default function IdentityPanel({lang,onOpen,initialSession,onSignedOut,on
         </div>}
       </section>}
       <div className="identity-grid"><section><h3>{t('Рабочие пространства','Workspaces')}</h3><label>{t('Выбрать пространство','Select workspace')}<select disabled={busy} value={workspace} onChange={event=>void perform(()=>chooseWorkspace(event.target.value))}><option value="">{t('Выберите…','Select…')}</option>{workspaces.map(w=><option key={w.id} value={w.id}>{w.name} · {w.role}</option>)}</select></label><form onSubmit={event=>{event.preventDefault();void perform(async()=>{const data=await api('/v1/workspaces','POST',{name:workspaceName,region:'local'});setWorkspaceName('');const rows=await loadWorkspaces();await chooseWorkspace(data.id,rows)})}}><label>{t('Новое пространство','New workspace')}<input required maxLength={100} value={workspaceName} onChange={event=>setWorkspaceName(event.target.value)} placeholder={t('Название команды','Team name')}/></label><button className="secondary" disabled={busy||!mfa}>{t('Создать в локальном регионе','Create in local region')}</button></form></section>
-      {workspace&&workspaceAccessible&&selectedRole!=='billing_viewer'&&<section><h3>{t('Тестовые аккаунты','Test accounts')}</h3><label>{t('Аккаунт','Account')}<select disabled={busy} value={account} onChange={event=>{setAccount(event.target.value);setKeySecret('');clearRecoverySecrets();saveWorkspaceLocation(workspace,event.target.value)}}><option value="">{t('Выберите…','Select…')}</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.name} · {a.status}</option>)}</select></label>{canCreateAccounts&&<form onSubmit={event=>{event.preventDefault();void perform(async()=>{const created=await api('/v1/accounts','POST',{name:accountName,connector_type:'simulator'});await api(`/v1/accounts/${created.id}/start`,'POST');setAccountName('');await chooseWorkspace(workspace,workspaces,created.id)})}}><label>{t('Новый симулятор','New simulator')}<input required maxLength={100} value={accountName} onChange={event=>setAccountName(event.target.value)} placeholder={t('Название аккаунта','Account name')}/></label><button className="secondary" disabled={busy}>{t('Добавить симулятор','Add simulator')}</button></form>}</section>}
+      {workspace&&workspaceAccessible&&selectedRole!=='billing_viewer'&&<section><h3>{t('Тестовые аккаунты','Test accounts')}</h3><label>{t('Аккаунт','Account')}<select disabled={busy} value={account} onChange={event=>{setAccount(event.target.value);setKeySecret('');clearRecoverySecrets();onWorkspaceChange({workspaceId:workspace,workspaceName:workspaces.find(item=>item.id===workspace)?.name,role:selectedRole,accountId:event.target.value});saveWorkspaceLocation(workspace,event.target.value)}}><option value="">{t('Выберите…','Select…')}</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.name} · {a.status}</option>)}</select></label>{canCreateAccounts&&<form onSubmit={event=>{event.preventDefault();void perform(async()=>{const created=await api('/v1/accounts','POST',{name:accountName,connector_type:'simulator'});await api(`/v1/accounts/${created.id}/start`,'POST');setAccountName('');await chooseWorkspace(workspace,workspaces,created.id)})}}><label>{t('Новый симулятор','New simulator')}<input required maxLength={100} value={accountName} onChange={event=>setAccountName(event.target.value)} placeholder={t('Название аккаунта','Account name')}/></label><button className="secondary" disabled={busy}>{t('Добавить симулятор','Add simulator')}</button></form>}</section>}
       </div>
       {workspace&&account&&<div className="identity-grid">{canManageKeys&&<section><h3>{t('Ключ интеграции','Integration key')}</h3><p className="muted small">{selectedRole==='developer'?t('Ключ разработчика разрешает только чтение метаданных выбранного аккаунта.','Developer keys allow only metadata access for the selected account.'):t('Этот ключ даёт чтение аккаунта и чтение/отправку сообщений только выбранного аккаунта.','This key allows account metadata and message read/send for the selected account only.')}</p><form onSubmit={event=>{event.preventDefault();void perform(createIntegrationKey)}}><label>{t('Название ключа','Key name')}<input required maxLength={64} value={keyLabel} onChange={event=>setKeyLabel(event.target.value)}/></label><button className="secondary" disabled={busy||!canManageKeys}>{t('Создать ключ на 30 дней','Create 30-day key')}</button></form>{keySecret&&<div className="key-reveal"><label>{t('Сохраните ключ: он показывается один раз','Save the key: shown once')}<input readOnly type="password" autoComplete="off" value={keySecret}/></label><button className="quiet" onClick={()=>void perform(copyIntegrationKey)}>{t('Скопировать ключ','Copy key')}</button><button className="quiet" onClick={()=>setKeySecret('')}>{t('Скрыть','Dismiss')}</button></div>}</section>}{canUseMessages&&<section><h3>{t('Проверить отправку','Test messaging')}</h3><p className="muted">{t('Откройте кабинет с текущей пользовательской сессией. Сообщения останутся в симуляторе.','Open the console with your current user session. Messages stay in the simulator.')}</p><button className="primary" onClick={()=>openConsole()}>{t('Открыть кабинет','Open console')} →</button><button className="secondary inbox-open" disabled={busy} onClick={()=>openConsole('inbox')}>{t('Открыть общий inbox','Open shared inbox')} →</button></section>}</div>}
       {workspace&&canUseBilling&&<section className="access-list"><h3>{t('Подписка и лимиты','Subscription and limits')}</h3><p className="muted small">{t('Период, отправки, аккаунты и места команды. Локальный тестовый режим без оплаты.','Period, sends, accounts and team seats. Local test mode without payments.')}</p><button className="secondary" disabled={busy} onClick={()=>openConsole('billing')}>{t('Открыть подписку','Open subscription')} →</button></section>}

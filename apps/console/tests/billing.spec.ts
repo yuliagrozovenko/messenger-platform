@@ -309,6 +309,7 @@ test('workspace switch discards an uncertain mutation and fences a late denied r
 test('API key message lab never acquires a billing view or sends a billing request', async ({ page }) => {
   const state = await backend(page); state.meStatus = 401;
   await page.goto(`/?workspace=${WORKSPACE}&view=billing`);
+  await page.getByRole('button', { name: 'API key', exact: true }).click();
   await page.getByRole('textbox', { name: 'Ключ API тестового пространства', exact: true }).fill('mp_synthetic_billing_isolation');
   await page.getByRole('button', { name: /^Открыть пространство/ }).click();
   await expect(page.getByRole('heading', { name: 'История отправок', exact: true })).toBeVisible();

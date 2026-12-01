@@ -237,7 +237,10 @@ test('cookie console returns to access management and applies changed workspace'
   await expect(page.getByRole('article', { name: 'Ключ Alpha integration', exact: true })).toBeVisible();
   await page.getByRole('combobox', { name: 'Выбрать пространство', exact: true }).selectOption(BETA);
   await expect(page.getByRole('article', { name: 'Ключ Beta integration', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Открыть кабинет →', exact: true }).click();
+  const messagesTab = page.getByRole('navigation', { name: 'Разделы кабинета' })
+    .getByRole('button', { name: 'Лаборатория сообщений', exact: true });
+  await messagesTab.click();
+  await expect(messagesTab).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('option', { name: 'Beta simulator', exact: true })).toHaveCount(1);
   const messages = state.requests.filter(item => item.path === '/v1/messages').at(-1)!;
   expect(messages.headers['x-workspace-id']).toBe(BETA);

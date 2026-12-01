@@ -101,6 +101,7 @@ async function syntheticBackend(page: Page) {
 }
 
 async function login(page: Page, key = ALPHA) {
+  await page.getByRole('button', { name: 'API key', exact: true }).click();
   await page.getByLabel('Ключ API тестового пространства', { exact: true }).fill(key);
   await page.getByRole('button', { name: 'Открыть пространство →', exact: true }).click();
   await expect(page.getByText(key === ALPHA ? ALPHA_MARKER : BETA_MARKER, { exact: true })).toBeVisible();
@@ -110,8 +111,8 @@ async function login(page: Page, key = ALPHA) {
 test('synthetic login, send and history render; saves reviewed screenshot', async ({ page }) => {
   const backend = await syntheticBackend(page);
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Проверка сообщений', exact: true })).toBeVisible();
   await login(page);
+  await expect(page.getByRole('heading', { name: 'Проверка сообщений', exact: true })).toBeVisible();
   await expect(page.getByLabel(/^Текст сообщения/)).toHaveAttribute('maxlength', '4000');
   await page.getByLabel(/^Текст сообщения/).fill('Тестовое сообщение для локальной проверки');
   await page.getByRole('button', { name: 'Отправить в симулятор ↗', exact: true }).click();
