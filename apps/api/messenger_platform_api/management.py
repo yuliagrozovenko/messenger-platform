@@ -15,7 +15,7 @@ from .billing_entitlements import (activate_account_slot, init_trial, lock_subsc
     reconcile_membership_seat, release_account_slot, require_subscription, reserve_account_slot,
     SEAT_ROLES)
 from .db import set_tenant
-from .identity import current_user
+from .identity import current_user, identity_engine
 from .permissions import ROLE_ACTIONS, KEY_ACTIONS, membership_can
 from .security import create_api_key, utcnow
 
@@ -308,10 +308,31 @@ def router(authenticate):
         return value
 
     @routes.get("/memberships")
-    async def list_memberships(auth=Depends(authenticate)):
+    async def list_memberships(request: Request, auth=Depends(authenticate)):
+        """List memberships of the selected workspace.
+
+        User sessions receive viewer membership, role, and management eligibility.
+        Verified workspace owners and workspace-wide administrators also receive
+        member email addresses. Scoped administrators and API keys receive no email addresses.
+        """
         auth.require("memberships:read")
-        rows=(await auth.session.execute(select(m.memberships))).mappings().all()
-        return {"items":[dict(row) for row in rows]}
+        rows = (await auth.session.execute(select(m.memberships)
+            .where(m.memberships.c.tenant_id == auth.tenant_id)
+            .order_by(m.memberships.c.id))).mappings().all()
+        items = [dict(row) for row in rows]
+        if auth.key_id is not None:
+            return {"items": items}
+        can_manage = (auth.role == "owner" and auth.mfa_verified
+                      or auth.role == "admin" and auth.all_accounts)
+        if can_manage and items:
+            user_ids = [item["user_id"] for item in items]
+            async with identity_engine(request).connect() as connection:
+                addresses = dict((await connection.execute(select(m.users.c.id, m.users.c.email)
+                    .where(m.users.c.id.in_(user_ids)))).all())
+            for item in items:
+                item["email"] = addresses.get(item["user_id"])
+        return {"items": items, "viewer": {
+            "membership_id": auth.membership_id, "role": auth.role, "can_manage": can_manage}}
 
     @routes.patch("/memberships/{membership_id}")
     async def update_membership(membership_id:UUID,body:MembershipUpdate,request:Request,auth=Depends(authenticate)):

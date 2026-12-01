@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import AccessManagement from './AccessManagement';
 import InvitationManagement from './InvitationManagement';
 import WebhookManagement from './WebhookManagement';
+import TeamManagement from './TeamManagement';
 import { readWorkspaceLocation, saveWorkspaceLocation, type WorkspaceView } from './sessionLocation';
 
 export type MfaReplacement={id:string;expires_at:string};
@@ -51,6 +52,7 @@ export default function IdentityPanel({lang,onOpen,onAuthenticated,onWorkspaceCh
   const userLocale=useRef(initialSession?.locale),userTimezone=useRef(initialSession?.timezone);
   const [workspaces,setWorkspaces]=useState<Workspace[]>([]);const [workspace,setWorkspace]=useState('');const [workspaceName,setWorkspaceName]=useState('');
   const [accounts,setAccounts]=useState<Account[]>([]);const [accountName,setAccountName]=useState('');const [account,setAccount]=useState('');
+  const [teamOpen,setTeamOpen]=useState(false);
   const [keyLabel,setKeyLabel]=useState('Integration');const [keySecret,setKeySecret]=useState('');
   const [keyRevision,setKeyRevision]=useState(0);
   const workspaceVersion=useRef(0);
@@ -98,7 +100,7 @@ export default function IdentityPanel({lang,onOpen,onAuthenticated,onWorkspaceCh
   async function loadWorkspaces(){const rows:Workspace[]=(await api('/v1/workspaces')).items;setWorkspaces(rows);return rows}
   async function chooseWorkspace(id:string,choices=workspaces,preferredAccount='',loadAccounts=true){
     const selected=choices.find(item=>item.id===id);const next=selected?id:'';
-    const version=++workspaceVersion.current;setWorkspace(next);setAccounts([]);setAccount('');setKeySecret('');clearRecoverySecrets();
+    const version=++workspaceVersion.current;if(next!==workspace)setTeamOpen(false);setWorkspace(next);setAccounts([]);setAccount('');setKeySecret('');clearRecoverySecrets();
     const context = { workspaceId: next, workspaceName: selected?.name, role: selected?.role };
     onWorkspaceChange({ ...context, accountId: '' });
     saveWorkspaceLocation(next);
@@ -259,6 +261,12 @@ export default function IdentityPanel({lang,onOpen,onAuthenticated,onWorkspaceCh
       </div>
       {workspace&&account&&<div className="identity-grid">{canManageKeys&&<section><h3>{t('Ключ интеграции','Integration key')}</h3><p className="muted small">{selectedRole==='developer'?t('Ключ разработчика разрешает только чтение метаданных выбранного аккаунта.','Developer keys allow only metadata access for the selected account.'):t('Этот ключ даёт чтение аккаунта и чтение/отправку сообщений только выбранного аккаунта.','This key allows account metadata and message read/send for the selected account only.')}</p><form onSubmit={event=>{event.preventDefault();void perform(createIntegrationKey)}}><label>{t('Название ключа','Key name')}<input required maxLength={64} value={keyLabel} onChange={event=>setKeyLabel(event.target.value)}/></label><button className="secondary" disabled={busy||!canManageKeys}>{t('Создать ключ на 30 дней','Create 30-day key')}</button></form>{keySecret&&<div className="key-reveal"><label>{t('Сохраните ключ: он показывается один раз','Save the key: shown once')}<input readOnly type="password" autoComplete="off" value={keySecret}/></label><button className="quiet" onClick={()=>void perform(copyIntegrationKey)}>{t('Скопировать ключ','Copy key')}</button><button className="quiet" onClick={()=>setKeySecret('')}>{t('Скрыть','Dismiss')}</button></div>}</section>}{canUseMessages&&<section><h3>{t('Проверить отправку','Test messaging')}</h3><p className="muted">{t('Откройте кабинет с текущей пользовательской сессией. Сообщения останутся в симуляторе.','Open the console with your current user session. Messages stay in the simulator.')}</p><button className="primary" onClick={()=>openConsole()}>{t('Открыть кабинет','Open console')} →</button><button className="secondary inbox-open" disabled={busy} onClick={()=>openConsole('inbox')}>{t('Открыть общий inbox','Open shared inbox')} →</button></section>}</div>}
       {workspace&&canUseBilling&&<section className="access-list"><h3>{t('Подписка и лимиты','Subscription and limits')}</h3><p className="muted small">{t('Период, отправки, аккаунты и места команды. Локальный тестовый режим без оплаты.','Period, sends, accounts and team seats. Local test mode without payments.')}</p><button className="secondary" disabled={busy} onClick={()=>openConsole('billing')}>{t('Открыть подписку','Open subscription')} →</button></section>}
+      {workspace&&canCreateAccounts&&<details className="access-list team-section" key={`team-${workspace}`}
+        onToggle={event=>setTeamOpen(event.currentTarget.open)}>
+        <summary>{t('Участники и роли','Members and roles')}</summary>
+        {teamOpen&&<TeamManagement lang={lang} csrf={csrf} workspace={workspace} accounts={accounts}
+          onOwnAccessChanged={async()=>{const rows=await loadWorkspaces();await chooseWorkspace(workspace,rows,account)}}/>}
+      </details>}
       <AccessManagement key={workspace} lang={lang} csrf={csrf} workspace={workspace} accounts={accounts} keysEnabled={canManageKeys} keyRevision={keyRevision} onSignOut={clearIdentity}/>
       {canCreateAccounts&&workspace&&account&&<WebhookManagement key={`webhooks-${workspace}-${account}`} lang={lang} csrf={csrf} workspace={workspace} account={account} role={selectedRole}/>}
       <InvitationManagement key={`invitations-${workspace}`} lang={lang} csrf={csrf} workspace={workspaceAccessible?workspace:""} role={workspaceAccessible?selectedRole:undefined} accounts={accounts} onAccepted={async id=>{const rows=await loadWorkspaces();await chooseWorkspace(id,rows);setNotice(t('Приглашение принято.','Invitation accepted.'))}}/>

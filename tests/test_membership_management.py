@@ -23,12 +23,19 @@ async def test_restricted_admin_cannot_expand_scope_and_audit_has_user(identity_
     tenant = UUID(await case.workspace(client))
     account = UUID(await case.account(client))
     second = UUID(await case.account(client))
-    member = (await client.get('/v1/memberships')).json()['items'][0]
+    listing = (await client.get('/v1/memberships')).json()
+    member = listing['items'][0]
+    me = (await client.get('/v1/auth/me')).json()
+    assert member['email'] == me['email']
+    assert listing['viewer'] == {'membership_id': member['id'], 'role': 'owner', 'can_manage': True}
     user_id = UUID(member['user_id'])
     async with tenant_session(case.base.engine, tenant) as session:
         rows = (await session.execute(select(m.audit.c.actor_user_id))).scalars().all()
         assert rows and set(rows) == {user_id}
         await session.execute(update(m.memberships).values(role='admin', all_accounts=False, account_ids=[account]))
+    restricted = (await client.get('/v1/memberships')).json()
+    assert restricted['viewer'] == {'membership_id': member['id'], 'role': 'admin', 'can_manage': False}
+    assert all('email' not in row for row in restricted['items'])
     for change in (
         {'role': 'admin', 'all_accounts': True},
         {'role': 'admin', 'account_ids': [str(account), str(second)]},

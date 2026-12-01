@@ -5871,6 +5871,7 @@
           "Workspace management"
         ],
         "summary": "List Memberships",
+        "description": "List memberships of the selected workspace.\n\nUser sessions receive viewer membership, role, and management eligibility.\nVerified workspace owners and workspace-wide administrators also receive\nmember email addresses. Scoped administrators and API keys receive no email addresses.",
         "operationId": "list_memberships_v1_memberships_get",
         "parameters": [
           {
