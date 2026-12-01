@@ -2559,6 +2559,16 @@
             }
           },
           {
+            "name": "snoozed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Snoozed"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -5921,6 +5931,85 @@
         }
       }
     },
+    "/v1/accounts/{account_id}/inbox-snoozes/{conversation_id}": {
+      "put": {
+        "tags": [
+          "Inbox snoozes"
+        ],
+        "summary": "Snooze",
+        "operationId": "snooze_v1_accounts__account_id__inbox_snoozes__conversation_id__put",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SnoozeUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationSnooze"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/accounts/{account_id}/inbox-stream": {
       "get": {
         "tags": [
@@ -7508,6 +7597,43 @@
         ],
         "title": "ConversationPriority"
       },
+      "ConversationSnooze": {
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Conversation Id"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "can_edit": {
+            "type": "boolean",
+            "title": "Can Edit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "conversation_id",
+          "until",
+          "version",
+          "can_edit"
+        ],
+        "title": "ConversationSnooze"
+      },
       "Email": {
         "properties": {
           "email": {
@@ -8293,6 +8419,11 @@
               }
             ],
             "title": "Label Id"
+          },
+          "snoozed": {
+            "type": "boolean",
+            "title": "Snoozed",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -8417,6 +8548,42 @@
           "password"
         ],
         "title": "Signup"
+      },
+      "SnoozeUpdate": {
+        "properties": {
+          "until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until"
+          },
+          "expected_version": {
+            "type": "integer",
+            "exclusiveMaximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expected Version"
+          },
+          "expected_inbound_sequence": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expected Inbound Sequence"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "until",
+          "expected_version",
+          "expected_inbound_sequence"
+        ],
+        "title": "SnoozeUpdate"
       },
       "StatusRequest": {
         "properties": {

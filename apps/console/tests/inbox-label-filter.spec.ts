@@ -144,6 +144,37 @@ test('operators can see a shared priority with no edit control', async ({ page }
   await expect(page.getByRole('button', { name: 'Сохранить приоритет', exact: true })).toHaveCount(0);
 });
 
+test('a snoozed dialog moves to the snoozed queue and can be resumed early', async ({ page }) => {
+  const { state } = await collaborationBackend(page, 'owner');
+  let snooze = { until: null as string | null, version: 0, can_edit: true };
+  Object.assign(state.thread, { snooze });
+  await page.route('**/v1/conversations?**', route => {
+    const deferred = new URL(route.request().url()).searchParams.get('snoozed') === 'true';
+    return route.fulfill({ json: { items: deferred === Boolean(snooze.until) ? [state.thread] : [], next_cursor: null } });
+  });
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-snoozes/${state.thread.id}`, route => {
+    const body = route.request().postDataJSON();
+    expect(body.expected_version).toBe(snooze.version);
+    expect(body.expected_inbound_sequence).toBe(1);
+    snooze = { ...snooze, version: snooze.version + 1, until: body.until };
+    Object.assign(state.thread, { snooze });
+    return route.fulfill({ json: { conversation_id: state.thread.id, ...snooze } });
+  });
+  await openInbox(page);
+  const future = new Date(Date.now() + 3_600_000).toISOString().slice(0, 16);
+  await page.getByLabel('Отложить до (UTC)', { exact: true }).fill(future);
+  await page.getByRole('button', { name: 'Отложить диалог', exact: true }).click();
+  await expect(page.locator('.inbox-conversation')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Отложенные', exact: true }).click();
+  await expect(page.locator('.inbox-conversation')).toContainText('Отложен до');
+  await page.locator('.inbox-conversation').click();
+  await page.getByRole('button', { name: 'Вернуть сейчас', exact: true }).click();
+  await expect(page.locator('.inbox-conversation')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Открытые без назначения', exact: true }).click();
+  await expect(page.locator('.inbox-conversation')).toContainText('Live customer text');
+  expect(snooze).toMatchObject({ version: 2, until: null });
+});
+
 test('saved views load, save current filters and restore them on demand', async ({ page }) => {
   const { state } = await collaborationBackend(page, 'owner');
   const views: Record<string, unknown>[] = [];

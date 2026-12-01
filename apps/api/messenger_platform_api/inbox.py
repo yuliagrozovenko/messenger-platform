@@ -249,12 +249,16 @@ class ThreadReply(BaseModel):
 
 
 def router(authenticate, send):
+    from .inbox_snoozes import select_snooze, snooze_installed, snooze_view
+
     routes = APIRouter()
 
-    async def find(auth, conversation_id):
-        row = (await auth.session.execute(select(cm.conversations).where(
+    async def find(auth, conversation_id, *, include_snooze=False):
+        query = select(cm.conversations).where(
             cm.conversations.c.id == conversation_id, cm.conversations.c.account_id.in_(auth.account_ids))
-            )).mappings().first()
+        if include_snooze and await snooze_installed(auth.session):
+            query, _ = select_snooze(query)
+        row = (await auth.session.execute(query)).mappings().first()
         if row is None:
             raise HTTPException(404, "not_found")
         return row
@@ -269,6 +273,8 @@ def router(authenticate, send):
             priorities = await priorities_for_conversations(auth, [row])
             if row["id"] in priorities:
                 result["priority"] = priorities[row["id"]]
+            if "snooze_version" in row:
+                result["snooze"] = snooze_view(auth, row)
         if row["last_live_sequence"]:
             latest = (await auth.session.execute(select(m.messages).where(
                 m.messages.c.conversation_id == row["id"],
@@ -279,7 +285,6 @@ def router(authenticate, send):
 
     async def decorate_page(auth, rows):
         from .main import message_view
-        from sqlalchemy import tuple_
         latest = {}
         links = [(row["id"], row["last_live_sequence"]) for row in rows if row["last_live_sequence"]]
         if links:
@@ -301,6 +306,8 @@ def router(authenticate, send):
                 item["last_message"] = latest[row["id"]]
             if row["id"] in priorities:
                 item["priority"] = priorities[row["id"]]
+            if "snooze_version" in row:
+                item["snooze"] = snooze_view(auth, row)
             result.append((row, item))
         return result
 
@@ -310,9 +317,9 @@ def router(authenticate, send):
             status: Literal["open", "resolved"] | None = None, cursor: str | None = None,
             q: str | None = None, label_id: UUID | None = None,
             unread: bool | None = None, needs_reply: bool | None = None,
-            sort: Literal["newest", "oldest"] = "newest",
+            sort: Literal["newest", "oldest"] = "newest", snoozed: bool = False,
             limit: int = Query(50, ge=1, le=100), auth=Depends(authenticate)):
-        private_filters = q is not None or label_id is not None or unread is not None or needs_reply is not None
+        private_filters = q is not None or label_id is not None or unread is not None or needs_reply is not None or snoozed
         if auth.key_id is not None and private_filters:
             raise HTTPException(403, "cookie_session_required")
         if auth.key_id is None:
@@ -337,11 +344,19 @@ def router(authenticate, send):
                 account_scope=sorted(str(identifier) for identifier in auth.account_ids))
             if sort == "oldest":
                 query_hash = fingerprint("conversation_sort", filters=query_hash, sort=sort)
+            if snoozed:
+                query_hash = fingerprint("conversation_snoozed", filters=query_hash)
         query = select(cm.conversations).where(cm.conversations.c.account_id.in_(auth.account_ids))
         if account_id is not None:
             query = query.where(cm.conversations.c.account_id == account_id)
         if status is not None:
             query = query.where(cm.conversations.c.status == status)
+        if auth.key_id is None:
+            if await snooze_installed(auth.session):
+                query, until = select_snooze(query)
+                query = query.where(until.is_not(None) if snoozed else until.is_(None))
+            elif snoozed:
+                raise HTTPException(503, "inbox_snoozes_not_installed")
         if private_filters:
             from . import inbox_collaboration_models as ic
             if unread is not None:
@@ -431,7 +446,7 @@ def router(authenticate, send):
             key, member = await catalog_read_scope(auth, request, located["account_id"])
         else:
             key, member = await revalidate_read(auth, request)
-        row = await find(auth, conversation_id)
+        row = await find(auth, conversation_id, include_snooze=auth.key_id is None)
         result = await decorate(auth, row)
         if row["primary_contact_id"]:
             contact = (await auth.session.execute(select(cm.contacts).where(

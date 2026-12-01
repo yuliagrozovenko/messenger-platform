@@ -16,7 +16,7 @@ async def test_personal_and_team_views_are_durable_and_role_scoped(control_case)
     first, second = case.operators
     filters = {"queue": "mine", "status": "open", "sort": "oldest", "needs_reply": True}
     private = {"id": str(uuid4()), "name": "  My unanswered  ", "scope": "personal", **filters}
-    shared = {"id": str(uuid4()), "name": "Team unanswered", "scope": "team", **filters}
+    shared = {"id": str(uuid4()), "name": "Team unanswered", "scope": "team", **filters, "snoozed": True}
     saved = await first.post(path, json=private)
     assert saved.status_code == 201
     assert saved.json()["name"] == "My unanswered"
@@ -33,6 +33,7 @@ async def test_personal_and_team_views_are_durable_and_role_scoped(control_case)
     assert {view["id"] for view in own_items["items"]} == {private["id"], shared["id"]}
     visible = (await second.get(path)).json()["items"]
     assert [view["id"] for view in visible] == [shared["id"]]
+    assert visible[0]["snoozed"] is True
     assert visible[0]["can_delete"] is False
     assert (await second.delete(f"{path}/{shared['id']}")).status_code == 204
     assert (await second.get(path)).json()["items"] == visible

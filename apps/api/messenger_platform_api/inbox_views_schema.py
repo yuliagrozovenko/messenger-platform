@@ -8,6 +8,7 @@ TABLE = f"{SCHEMA}.saved_views"
 FAVORITES = f"{SCHEMA}.favorites"
 CONTACT_PROFILES = f"{SCHEMA}.contact_profiles"
 PRIORITIES = f"{SCHEMA}.conversation_priorities"
+SNOOZES = f"{SCHEMA}.conversation_snoozes"
 
 
 async def install(url: str, runtime_role: str) -> None:
@@ -154,5 +155,40 @@ async def install(url: str, runtime_role: str) -> None:
                 await connection.exec_driver_sql(
                     f"CREATE POLICY update_priority ON {PRIORITIES} FOR UPDATE USING ({writable}) WITH CHECK ({writable})")
                 await connection.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON {PRIORITIES} TO "{runtime_role}"')
+            snooze_filter_exists = (await connection.exec_driver_sql(f"""
+                SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute
+                    WHERE attrelid='{TABLE}'::regclass
+                    AND attname='snoozed' AND NOT attisdropped)
+            """)).scalar_one()
+            if not snooze_filter_exists:
+                await connection.exec_driver_sql(f"ALTER TABLE {TABLE} ADD COLUMN snoozed boolean NOT NULL DEFAULT false")
+            snoozes_exist = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{SNOOZES}') IS NOT NULL")).scalar_one()
+            if not snoozes_exist:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {SNOOZES} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        conversation_id uuid NOT NULL,
+                        wake_at timestamptz,
+                        inbound_sequence bigint NOT NULL CHECK (inbound_sequence >= 0),
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        PRIMARY KEY (tenant_id, account_id, conversation_id),
+                        FOREIGN KEY (tenant_id, account_id, conversation_id)
+                            REFERENCES public.conversations (tenant_id, account_id, id) ON DELETE CASCADE
+                    )
+                """)
+                await connection.exec_driver_sql(f"ALTER TABLE {SNOOZES} ENABLE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(f"ALTER TABLE {SNOOZES} FORCE ROW LEVEL SECURITY")
+                scope = "tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+                writable = f"""{scope}
+                    AND account_id = NULLIF(current_setting('app.conversation_snooze_account', true), '')::uuid"""
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY read_snooze ON {SNOOZES} FOR SELECT USING ({scope})")
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY add_snooze ON {SNOOZES} FOR INSERT WITH CHECK ({writable})")
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY update_snooze ON {SNOOZES} FOR UPDATE USING ({writable}) WITH CHECK ({writable})")
+                await connection.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON {SNOOZES} TO "{runtime_role}"')
     finally:
         await engine.dispose()

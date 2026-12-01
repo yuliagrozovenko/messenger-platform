@@ -211,6 +211,9 @@ class ConversationControlService:
             now = await session.scalar(select(func.clock_timestamp()))
             await session.execute(update(cm.conversations).where(cm.conversations.c.id == conversation_id)
                 .values(**values))
+            if values.get("status") == "resolved":
+                from .inbox_snoozes import clear_on_resolve
+                await clear_on_resolve(session, auth.tenant_id, account_id, conversation_id)
             await session.execute(insert(cm.changes).values(id=uuid4(), tenant_id=auth.tenant_id,
                 account_id=account_id, conversation_id=conversation_id, control_version=result["control_version"],
                 actor_user_id=actor.user_id, actor_membership_id=actor.membership_id, actor_session_id=actor.session_id,

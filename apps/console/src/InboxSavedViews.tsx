@@ -3,12 +3,14 @@ import { type PrivateRequest, record, uuid } from './inboxPrivate';
 
 export type ViewFilters = {
   queue: string; status: string; sort: 'newest' | 'oldest'; unread: boolean; needsReply: boolean; labelId: string;
+  snoozed: boolean;
 };
 
 type View = {
   id: string; name: string; scope: 'personal' | 'team'; can_delete: boolean;
   queue: 'unassigned' | 'mine' | 'all'; status: 'open' | 'resolved' | null;
   sort: 'newest' | 'oldest'; unread: boolean; needs_reply: boolean; label_id: string | null;
+  snoozed?: boolean;
 };
 
 function isView(value: unknown): value is View {
@@ -17,7 +19,8 @@ function isView(value: unknown): value is View {
     && ['unassigned', 'mine', 'all'].includes(String(value.queue))
     && (value.status === null || value.status === 'open' || value.status === 'resolved')
     && (value.sort === 'newest' || value.sort === 'oldest') && typeof value.unread === 'boolean'
-    && typeof value.needs_reply === 'boolean' && (value.label_id === null || uuid(value.label_id));
+    && typeof value.needs_reply === 'boolean' && (value.label_id === null || uuid(value.label_id))
+    && (value.snoozed === undefined || typeof value.snoozed === 'boolean');
 }
 
 export default function InboxSavedViews({lang, account, filters, request, onApply, applyDisabled}: {
@@ -67,7 +70,8 @@ export default function InboxSavedViews({lang, account, filters, request, onAppl
 
   async function save(version: number) {
     const value = {name: name.trim(), scope, queue: filters.queue, status: filters.status || null,
-      sort: filters.sort, unread: filters.unread, needs_reply: filters.needsReply, label_id: filters.labelId || null};
+      sort: filters.sort, unread: filters.unread, needs_reply: filters.needsReply,
+      label_id: filters.labelId || null, snoozed: filters.snoozed};
     const payload = JSON.stringify(value);
     const attempt = retry.current?.value === payload ? retry.current : {id: crypto.randomUUID(), value: payload};
     retry.current = attempt;
@@ -91,7 +95,8 @@ export default function InboxSavedViews({lang, account, filters, request, onAppl
       <ul>{views.map(view => <li key={view.id}>
         <button className="secondary" type="button" disabled={applyDisabled || busy}
           onClick={() => onApply({queue:view.queue, status:view.status ?? '', sort:view.sort,
-            unread:view.unread, needsReply:view.needs_reply, labelId:view.label_id ?? ''})}>{view.name}</button>
+            unread:view.unread, needsReply:view.needs_reply, labelId:view.label_id ?? '',
+            snoozed:view.snoozed ?? false})}>{view.name}</button>
         <span>{view.scope === 'team' ? t('Командное', 'Team') : t('Личное', 'Personal')}</span>
         {view.can_delete && <button className="quiet danger" type="button" disabled={busy}
           aria-label={`${t('Удалить представление', 'Delete view')}: ${view.name}`} onClick={() => void perform(async version => {

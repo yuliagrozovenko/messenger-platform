@@ -12,7 +12,7 @@ from .inbox_catalog import catalog_read_scope
 from .inbox_control import MANAGER_ROLES
 from .inbox_views_schema import FAVORITES, TABLE
 
-_FIELDS = "id, name, queue, status, sort, unread, needs_reply, label_id, membership_id"
+_FIELDS = "id, name, queue, status, sort, unread, needs_reply, label_id, snoozed, membership_id"
 
 
 class SavedView(BaseModel):
@@ -26,6 +26,7 @@ class SavedView(BaseModel):
     unread: bool = False
     needs_reply: bool = False
     label_id: UUID | None = None
+    snoozed: bool = False
 
     @field_validator("name", mode="before")
     @classmethod
@@ -97,10 +98,10 @@ def router(authenticate):
         row = (await auth.session.execute(text(f"""
             INSERT INTO {TABLE} (
                 tenant_id, account_id, id, membership_id, membership_generation, name, queue, status,
-                sort, unread, needs_reply, label_id
+                sort, unread, needs_reply, label_id, snoozed
             ) VALUES (
                 :tenant, :account, :id, :membership_id, :membership_generation, :name, :queue, :status,
-                :sort, :unread, :needs_reply, :label_id
+                :sort, :unread, :needs_reply, :label_id, :snoozed
             ) ON CONFLICT DO NOTHING RETURNING {_FIELDS}
         """), values)).mappings().first()
         if row is None:

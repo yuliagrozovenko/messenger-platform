@@ -655,6 +655,7 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
     from .inbox_views import router as inbox_views_router
     from .inbox_contact_profiles import router as inbox_contact_profiles_router
     from .inbox_priorities import router as inbox_priorities_router
+    from .inbox_snoozes import router as inbox_snoozes_router
     app.include_router(inbox_notes_router(authenticate))
     app.include_router(inbox_catalog_router(authenticate))
     app.include_router(inbox_search_router(authenticate))
@@ -663,6 +664,7 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
     app.include_router(inbox_views_router(authenticate))
     app.include_router(inbox_contact_profiles_router(authenticate))
     app.include_router(inbox_priorities_router(authenticate))
+    app.include_router(inbox_snoozes_router(authenticate))
     from .inbox_realtime import router as inbox_realtime_router
     app.include_router(inbox_realtime_router())
     # Fixed private account subroutes precede the management operation wildcard.
