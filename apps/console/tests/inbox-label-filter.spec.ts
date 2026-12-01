@@ -146,14 +146,14 @@ test('contact profiles support versioned editing and safe recovery from a confli
     contact: { id: OTHER, account_id: ACCOUNT, provider_user_id: 'contact-profile-fixture',
       identity_evidence: 'requested_destination', created_at: TIME },
   });
-  let profile = { contact_id: OTHER, name: '', organization: '', version: 0, can_edit: true };
+  let profile = { contact_id: OTHER, name: '', organization: '', version: 0, can_edit: true, attributes: [] };
   await page.route(`**/v1/accounts/${ACCOUNT}/inbox-contact-profiles/${OTHER}`, async route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: profile });
     const data = route.request().postDataJSON();
     if (data.expected_version !== profile.version) {
       return route.fulfill({ status:409, json:{error:{code:'contact_profile_version_conflict'}} });
     }
-    profile = {...profile, name:data.name, organization:data.organization, version:profile.version+1};
+    profile = {...profile, name:data.name, organization:data.organization, attributes:data.attributes, version:profile.version+1};
     return route.fulfill({json:profile});
   });
   await openInbox(page);
@@ -163,7 +163,17 @@ test('contact profiles support versioned editing and safe recovery from a confli
   const save = panel.getByRole('button', {name:'Сохранить профиль', exact:true});
   await name.fill('Тестовый клиент');
   await panel.getByLabel('Организация', {exact:true}).fill('Тестовая команда');
+  const add = panel.getByRole('button', {name:'Добавить поле', exact:true});
+  await add.click();
+  await panel.getByLabel('Название поля 1', {exact:true}).fill('Регион');
+  await panel.getByLabel('Значение поля 1', {exact:true}).fill('Сибирь');
+  await add.click();
+  await panel.getByLabel('Название поля 2', {exact:true}).fill('регион');
+  await panel.getByLabel('Значение поля 2', {exact:true}).fill('Дубликат');
+  await expect(save).toBeDisabled();
+  await panel.getByRole('button', {name:'Удалить поле 2', exact:true}).click();
   await save.click();
+  expect(profile.attributes).toEqual([{label:'Регион', value:'Сибирь'}]);
   await expect(panel.getByRole('status')).toContainText('Профиль сохранён.');
   profile = {...profile, name:'Обновление коллеги', version:2};
   await name.fill('Мой черновик');
@@ -172,4 +182,9 @@ test('contact profiles support versioned editing and safe recovery from a confli
   await expect(name).toHaveValue('Мой черновик');
   await panel.getByRole('button', {name:'Загрузить актуальный профиль', exact:true}).click();
   await expect(name).toHaveValue('Обновление коллеги');
+  await expect(panel.getByLabel('Значение поля 1', {exact:true})).toHaveValue('Сибирь');
+  await panel.getByRole('button', {name:'Удалить поле 1', exact:true}).click();
+  await save.click();
+  await expect(panel.getByRole('status')).toContainText('Профиль сохранён.');
+  expect(profile.attributes).toEqual([]);
 });

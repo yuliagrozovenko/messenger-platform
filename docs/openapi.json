@@ -5746,7 +5746,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ContactProfile"
+                }
               }
             }
           },
@@ -5821,7 +5823,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ContactProfile"
+                }
               }
             }
           },
@@ -7332,6 +7336,48 @@
         ],
         "title": "ChatDestination"
       },
+      "ContactProfile": {
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Contact Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "organization": {
+            "type": "string",
+            "title": "Organization"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "can_edit": {
+            "type": "boolean",
+            "title": "Can Edit"
+          },
+          "attributes": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileAttribute"
+            },
+            "type": "array",
+            "title": "Attributes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "contact_id",
+          "name",
+          "organization",
+          "version",
+          "can_edit",
+          "attributes"
+        ],
+        "title": "ContactProfile"
+      },
       "ControlRequest": {
         "properties": {
           "expected_control_version": {
@@ -7849,6 +7895,29 @@
         ],
         "title": "PresenceRequest"
       },
+      "ProfileAttribute": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Label"
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "label",
+          "value"
+        ],
+        "title": "ProfileAttribute"
+      },
       "ProfileUpdate": {
         "properties": {
           "name": {
@@ -7866,6 +7935,21 @@
             "exclusiveMaximum": 9007199254740991.0,
             "minimum": 0.0,
             "title": "Expected Version"
+          },
+          "attributes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ProfileAttribute"
+                },
+                "type": "array",
+                "maxItems": 8
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributes"
           }
         },
         "additionalProperties": false,

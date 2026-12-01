@@ -114,5 +114,17 @@ async def install(url: str, runtime_role: str) -> None:
                 await connection.exec_driver_sql(
                     f"CREATE POLICY update_contact_profile ON {CONTACT_PROFILES} FOR UPDATE USING ({manage}) WITH CHECK ({manage})")
                 await connection.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON {CONTACT_PROFILES} TO "{runtime_role}"')
+            attributes_exist = (await connection.exec_driver_sql(f"""
+                SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute
+                    WHERE attrelid='{CONTACT_PROFILES}'::regclass
+                    AND attname='attributes' AND NOT attisdropped)
+            """)).scalar_one()
+            if not attributes_exist:
+                await connection.exec_driver_sql(f"""
+                    ALTER TABLE {CONTACT_PROFILES}
+                    ADD COLUMN attributes jsonb NOT NULL DEFAULT '[]'::jsonb
+                    CHECK (CASE WHEN jsonb_typeof(attributes) = 'array'
+                        THEN jsonb_array_length(attributes) <= 8 ELSE false END)
+                """)
     finally:
         await engine.dispose()

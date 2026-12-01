@@ -26,10 +26,15 @@ async def test_contact_profile_is_account_scoped_and_version_checked(control_cas
     assert initial.status_code == 200 and initial.json()["version"] == 0
     body = {"name": "  Test customer  ", "organization": "Test organization", "expected_version": 0}
     assert (await case.operators[0].put(path, json=body)).status_code == 403
-    result = await case.owner.put(path, json=body)
+    attributes = [{"label": " Регион ", "value": " Сибирь "}, {"label": "Сегмент", "value": "Демо"}]
+    duplicate = [{"label": "Регион", "value": "Один"}, {"label": "регион ", "value": "Два"}]
+    assert (await case.owner.put(path, json={**body, "attributes": duplicate})).status_code == 422
+    assert (await case.owner.put(path, json={**body, "attributes": attributes * 5})).status_code == 422
+    result = await case.owner.put(path, json={**body, "attributes": attributes})
     assert result.status_code == 200
     assert result.json() == {"contact_id": str(contact), "name": "Test customer",
-        "organization": "Test organization", "version": 1, "can_edit": True}
+        "organization": "Test organization", "version": 1, "can_edit": True,
+        "attributes": [{"label": "Регион", "value": "Сибирь"}, {"label": "Сегмент", "value": "Демо"}]}
     assert (await case.owner.put(path, json=body)).status_code == 409
     await case.login(case.operators[0], case.operator_emails[0])
     assert (await case.operators[0].get(path)).json() == {**result.json(), "can_edit": False}
@@ -42,3 +47,7 @@ async def test_contact_profile_is_account_scoped_and_version_checked(control_cas
     latest = (await case.owner.get(path)).json()
     assert latest["version"] == 2
     assert latest["name"] == next(response.json()["name"] for response in responses if response.status_code == 200)
+
+    assert latest["attributes"] == result.json()["attributes"]
+    cleared = await case.owner.put(path, json={**body, "expected_version": 2, "attributes": []})
+    assert cleared.status_code == 200 and cleared.json()["attributes"] == []

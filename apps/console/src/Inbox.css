@@ -216,3 +216,21 @@
 }
 .inbox-contact-profile form label { margin: 0; min-width: 0; }
 .inbox-contact-profile form .primary { width: auto; }
+
+.inbox-profile-attributes {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #e6e7ef;
+  border-radius: 8px;
+}
+.inbox-profile-attributes legend { color: #666b80; font-size: 12px; }
+.inbox-profile-attribute {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.inbox-profile-attribute label { flex: 1 1 140px; }
