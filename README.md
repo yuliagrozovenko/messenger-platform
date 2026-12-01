@@ -1,5 +1,7 @@
 # Messenger Platform
 
+[![CI](https://github.com/yuliagrozovenko/messenger-platform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yuliagrozovenko/messenger-platform/actions/workflows/ci.yml)
+
 Платформа для командной переписки и интеграций с мессенджерами. Единый REST API,
 кабинет оператора и фоновые процессы используют общую модель сообщений,
 подключений и рабочих пространств.
