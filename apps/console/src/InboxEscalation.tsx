@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
+import { type TeamOption } from './InboxTeams';
 import { useInboxRefresh } from './inboxRefresh';
 import { integer, record, Unconfirmed, usePrivatePanel, uuid, type PrivateRequest } from './inboxPrivate';
 
-export type EscalationTeam = { id: string; name: string; archived: boolean };
 type Policy = { team_id: string | null; delay_minutes: number; version: number; can_manage: boolean };
 
 function parsePolicy(value: unknown): Policy {
@@ -12,7 +12,7 @@ function parsePolicy(value: unknown): Policy {
 }
 
 export default function InboxEscalation({ lang, account, request, teams }: {
-  lang: 'ru' | 'en'; account: string; request: PrivateRequest; teams: EscalationTeam[];
+  lang: 'ru' | 'en'; account: string; request: PrivateRequest; teams: TeamOption[];
 }) {
   const t = (ru: string, en: string) => lang === 'ru' ? ru : en;
   const panel = usePrivatePanel(request);

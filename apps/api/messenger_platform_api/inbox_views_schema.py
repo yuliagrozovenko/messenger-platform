@@ -22,6 +22,8 @@ FIRST_REPLY_POLICIES = f"{SCHEMA}.first_reply_policies"
 FIRST_REPLY_CLOCKS = f"{SCHEMA}.conversation_first_replies"
 ESCALATION_POLICIES = f"{SCHEMA}.first_reply_escalation_policies"
 ESCALATIONS = f"{SCHEMA}.first_reply_escalations"
+RULE_SETS = f"{SCHEMA}.routing_rule_sets"
+RULE_HITS = f"{SCHEMA}.conversation_routing_rules"
 
 
 async def install(url: str, runtime_role: str) -> None:
@@ -608,5 +610,49 @@ async def install(url: str, runtime_role: str) -> None:
                 await connection.exec_driver_sql(f"CREATE POLICY escalation_policy_update ON {ESCALATION_POLICIES} "
                                                 f"FOR UPDATE USING ({writable}) WITH CHECK ({writable})")
                 await connection.exec_driver_sql(f'GRANT UPDATE ON {ESCALATION_POLICIES} TO "{runtime_role}"')
+            rules_exist = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{RULE_SETS}') IS NOT NULL")).scalar_one()
+            if not rules_exist:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {RULE_SETS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        rules jsonb NOT NULL CHECK (jsonb_typeof(rules)='array' AND jsonb_array_length(rules)<=30),
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        PRIMARY KEY (tenant_id, account_id),
+                        FOREIGN KEY (tenant_id, account_id)
+                            REFERENCES public.messenger_accounts (tenant_id, id) ON DELETE CASCADE
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {RULE_HITS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        conversation_id uuid NOT NULL,
+                        rule_id uuid NOT NULL,
+                        rule_name text NOT NULL CHECK (char_length(btrim(rule_name)) BETWEEN 1 AND 80),
+                        rule_version bigint NOT NULL CHECK (rule_version > 0),
+                        inbound_sequence bigint NOT NULL CHECK (inbound_sequence > 0),
+                        team_name text CHECK (char_length(btrim(team_name)) BETWEEN 1 AND 80),
+                        priority text CHECK (priority IN ('low', 'normal', 'high', 'urgent')),
+                        applied_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+                        CHECK (team_name IS NOT NULL OR priority IS NOT NULL),
+                        PRIMARY KEY (tenant_id, account_id, conversation_id),
+                        FOREIGN KEY (tenant_id, account_id, conversation_id)
+                            REFERENCES public.conversations (tenant_id, account_id, id) ON DELETE CASCADE
+                    )
+                """)
+                tenant = "tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+                scoped = f"""{tenant}
+                    AND account_id = NULLIF(current_setting('app.inbox_routing_rule_account', true), '')::uuid"""
+                for resource in (RULE_SETS, RULE_HITS):
+                    await connection.exec_driver_sql(f"ALTER TABLE {resource} ENABLE ROW LEVEL SECURITY")
+                    await connection.exec_driver_sql(f"ALTER TABLE {resource} FORCE ROW LEVEL SECURITY")
+                    await connection.exec_driver_sql(f"CREATE POLICY rule_read ON {resource} FOR SELECT USING ({tenant})")
+                    await connection.exec_driver_sql(f"CREATE POLICY rule_add ON {resource} FOR INSERT WITH CHECK ({scoped})")
+                    await connection.exec_driver_sql(f'GRANT SELECT, INSERT ON {resource} TO "{runtime_role}"')
+                await connection.exec_driver_sql(f"CREATE POLICY rule_set_update ON {RULE_SETS} "
+                                                f"FOR UPDATE USING ({scoped}) WITH CHECK ({scoped})")
+                await connection.exec_driver_sql(f'GRANT UPDATE ON {RULE_SETS} TO "{runtime_role}"')
     finally:
         await engine.dispose()

@@ -17,6 +17,7 @@ import InboxTransfer, { parseTransfer, type TransferSummary } from './InboxTrans
 import { InboxTeamAssignment, InboxTeamsPanel, parseTeamAssignment, teamLabel, useRoutingTeams, type TeamAssignment } from './InboxTeams';
 import InboxAutoRouting from './InboxAutoRouting';
 import InboxCalendar from './InboxCalendar';
+import InboxRoutingRules, { parseRoutingRuleHit, RoutingRuleEvent, type RoutingRuleHit } from './InboxRoutingRules';
 import { FirstReplyBadge, firstReplyRefreshDelay, parseFirstReply, type FirstReply } from './InboxFirstReply';
 import InboxReplyInsert from './InboxReplyInsert';
 import InboxSavedViews, { type ViewFilters } from './InboxSavedViews';
@@ -54,6 +55,7 @@ type Conversation = {
   transfer_received?: boolean;
   team_assignment?: TeamAssignment;
   first_reply_sla?: FirstReply;
+  routing_rule?: RoutingRuleHit;
   contact?: { id: string; provider_user_id: string; identity_evidence: string; created_at?: string } | null;
   contact_link?: ContactLink;
 };
@@ -80,6 +82,7 @@ function conversationView(value: unknown, account: string): Conversation {
   if (value.attention !== undefined) value.attention = attention(value.attention);
   if (value.priority !== undefined) value.priority = parsePriority(value.priority);
   if (value.first_reply_sla !== undefined) value.first_reply_sla = parseFirstReply(value.first_reply_sla);
+  if (value.routing_rule !== undefined) value.routing_rule = parseRoutingRuleHit(value.routing_rule);
   if (value.snooze !== undefined) value.snooze = parseSnooze(value.snooze);
   if (value.merge !== undefined) {
     const merge = parseMerge(value.merge);
@@ -142,6 +145,8 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
   const [slaOverdue, setSlaOverdue] = useState(false);
   const [firstReplyAvailable, setFirstReplyAvailable] = useState(false);
   const [escalationAvailable, setEscalationAvailable] = useState(false);
+  const [routingRulesAvailable, setRoutingRulesAvailable] = useState(false);
+  const [routingRulesOpen, setRoutingRulesOpen] = useState(false);
   const [teamId, setTeamId] = useState('');
   const [teamsAvailable, setTeamsAvailable] = useState(false);
   const [teamsOpen, setTeamsOpen] = useState(false);
@@ -332,6 +337,7 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
     setTeamsAvailable(data.teams_available === true);
     setFirstReplyAvailable(data.first_reply_sla_available === true);
     setEscalationAvailable(data.first_reply_escalation_available === true);
+    setRoutingRulesAvailable(data.routing_rules_available === true);
     setRows(old => append ? [...new Map([...old, ...items].map(item => [item.id, item])).values()] : items);
     setCursor(typeof data.next_cursor === 'string' ? data.next_cursor : null);
   }
@@ -577,12 +583,16 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
         onClick={() => setTeamsOpen(value => !value)}>{t('Команды маршрутизации', 'Routing teams')}</button>
       <button className="secondary" type="button" aria-expanded={autoRoutingOpen}
         onClick={() => setAutoRoutingOpen(value => !value)}>{t('Автоназначение', 'Automatic assignment')}</button>
+      {routingRulesAvailable && <button className="secondary" type="button" aria-expanded={routingRulesOpen}
+        onClick={() => setRoutingRulesOpen(value => !value)}>{t('Правила маршрутизации', 'Routing rules')}</button>}
       <button className="secondary" type="button" aria-expanded={calendarOpen}
         onClick={() => setCalendarOpen(value => !value)}>{t('Рабочий календарь', 'Working calendar')}</button>
     </div>}
     {teamsAvailable && teamsOpen && !blocked && <InboxTeamsPanel lang={lang} account={account} request={accountRequest} teams={teams} />}
     {teamsAvailable && autoRoutingOpen && !blocked && <InboxAutoRouting lang={lang} account={account}
       request={accountRequest} teams={teams.directory?.items ?? []} formatDate={date} />}
+    {routingRulesAvailable && routingRulesOpen && !blocked && <InboxRoutingRules lang={lang} account={account}
+      request={accountRequest} teams={teams.directory?.items ?? []} />}
     {teamsAvailable && calendarOpen && !blocked && <InboxCalendar lang={lang} account={account}
       request={accountRequest} firstReplyAvailable={firstReplyAvailable}
       escalationTeams={escalationAvailable ? teams.directory?.items ?? [] : undefined} />}
@@ -611,6 +621,7 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
         snooze={detail.snooze} lang={lang} disabled={busy || blocked}
         formatDate={date} onSave={until => saveSnooze(detail, until)} />}
       {detail.first_reply_sla && <FirstReplyBadge value={detail.first_reply_sla} lang={lang} formatDate={date} detailed />}
+      {detail.routing_rule && <RoutingRuleEvent value={detail.routing_rule} lang={lang} formatDate={date} />}
       {detail.merge && detail.attention && <InboxMerge key={`merge:${detail.id}`} lang={lang} account={account}
         conversation={detail.id} summary={detail.merge} version={detail.control_version}
         inboundSequence={detail.attention.last_inbound_live_sequence} request={privateRequest}

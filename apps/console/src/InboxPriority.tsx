@@ -16,6 +16,8 @@ function isValue(value: unknown): value is Value {
   return typeof value === 'string' && Object.hasOwn(labels, value);
 }
 
+export { labels as priorityLabels, isValue as isPriorityValue };
+
 export function parsePriority(value: unknown): Priority {
   if (!record(value) || !isValue(value.value) || !integer(value.version) || typeof value.can_edit !== 'boolean'
     || (value.version === 0 && value.value !== 'normal')) throw new Unconfirmed();

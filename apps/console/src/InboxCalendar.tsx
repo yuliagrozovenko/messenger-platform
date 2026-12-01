@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react';
-import InboxEscalation, { type EscalationTeam } from './InboxEscalation';
+import InboxEscalation from './InboxEscalation';
+import { type TeamOption } from './InboxTeams';
 import InboxFirstReply from './InboxFirstReply';
 import { useInboxRefresh } from './inboxRefresh';
 import { date, formatter, integer, record, timezone, Unconfirmed, usePrivatePanel, type PrivateRequest } from './inboxPrivate';
@@ -87,7 +88,7 @@ function Hours({ label, intervals, update, remove, t }: {
 
 export default function InboxCalendar({ lang, account, request, firstReplyAvailable, escalationTeams }: {
   lang: 'ru' | 'en'; account: string; request: PrivateRequest; firstReplyAvailable: boolean;
-  escalationTeams?: EscalationTeam[];
+  escalationTeams?: TeamOption[];
 }) {
   const t: Translate = (ru, en) => lang === 'ru' ? ru : en;
   const panel = usePrivatePanel(request);

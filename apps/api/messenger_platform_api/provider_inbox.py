@@ -155,7 +155,8 @@ async def apply_incoming(session, grant, event, receipt_id):
         authenticated_incoming=True)
     from .inbox_realtime import append_refresh, prepare_stream
     realtime = await prepare_stream(session, grant.tenant_id, grant.account_id, synthetic=True)
-    linkage = await allocate_message_link(session, conversation, source=event.source, direction="inbound")
+    linkage = await allocate_message_link(session, conversation, source=event.source, direction="inbound",
+                                          incoming_text=event.text)
     message = (await session.execute(insert(m.messages).values(id=message_id, tenant_id=grant.tenant_id,
         account_id=grant.account_id, actor_origin="external_contact", direction="inbound", source=event.source,
         chat_id=event.provider_chat_id, destination_kind="chat", destination_id=event.provider_chat_id,

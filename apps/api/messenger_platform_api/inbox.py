@@ -46,7 +46,7 @@ async def ensure_conversation(session, *, tenant_id, account_id, destination_kin
     return row
 
 
-async def allocate_message_link(session, conversation, *, source="live", direction="outbound"):
+async def allocate_message_link(session, conversation, *, source="live", direction="outbound", incoming_text=None):
     """Increment only for a new persisted message; replay/dedup/status never call."""
     values = {"next_sequence": cm.conversations.c.next_sequence + 1}
     if source == "live":
@@ -65,11 +65,14 @@ async def allocate_message_link(session, conversation, *, source="live", directi
         cm.conversations.c.id == conversation["id"]).values(**values)
         .returning(cm.conversations))).mappings().one()
     if source == "live" and direction == "inbound":
-        from .inbox_auto_routing import route_live_incoming
-        await route_live_incoming(session, row)
         if conversation["last_inbound_live_sequence"] == 0:
             from .inbox_sla import start_first_reply_clock
+            if incoming_text is not None:
+                from .inbox_rules import apply_routing_rule
+                await apply_routing_rule(session, row, incoming_text)
             await start_first_reply_clock(session, row)
+        from .inbox_auto_routing import route_live_incoming
+        await route_live_incoming(session, row)
     return {"conversation_id": row["id"], "conversation_sequence": row["next_sequence"],
         "reply_covers_incoming_sequence": row["last_inbound_live_sequence"]
             if direction == "outbound" and source == "live" else None}
@@ -265,6 +268,7 @@ class ThreadReply(BaseModel):
 def router(authenticate, send):
     from .inbox_contact_history import load_contact_link
     from .inbox_escalations import escalations_installed, select_escalation
+    from .inbox_rules import rule_hit_view, rules_installed, select_rule_hit
     from .inbox_merges import merge_summary
     from .inbox_sla import first_reply_view, select_first_reply, sla_installed
     from .inbox_snoozes import select_snooze, snooze_installed, snooze_view
@@ -285,6 +289,8 @@ def router(authenticate, send):
                 query, _ = select_first_reply(query)
                 if await escalations_installed(auth.session):
                     query = select_escalation(query)
+            if await rules_installed(auth.session):
+                query = select_rule_hit(query)
         row = (await auth.session.execute(query)).mappings().first()
         if row is None:
             raise HTTPException(404, "not_found")
@@ -306,6 +312,8 @@ def router(authenticate, send):
                 result["team_assignment"] = team_assignment_view(auth, row)
             if row.get("first_reply_due_at") is not None:
                 result["first_reply_sla"] = first_reply_view(row)
+            if row.get("rule_applied_at") is not None:
+                result["routing_rule"] = rule_hit_view(row)
         if row["last_live_sequence"]:
             latest = (await auth.session.execute(select(m.messages).where(
                 m.messages.c.conversation_id == row["id"],
@@ -345,6 +353,8 @@ def router(authenticate, send):
                 item["team_assignment"] = team_assignment_view(auth, row)
             if row.get("first_reply_due_at") is not None:
                 item["first_reply_sla"] = first_reply_view(row)
+            if row.get("rule_applied_at") is not None:
+                item["routing_rule"] = rule_hit_view(row)
             result.append((row, item))
         return result
 
@@ -398,6 +408,7 @@ def router(authenticate, send):
         teams_available = False
         sla_available = False
         escalation_available = False
+        rules_available = False
         if auth.key_id is None:
             teams_available = await teams_installed(auth.session)
             if teams_available:
@@ -425,6 +436,9 @@ def router(authenticate, send):
                     query = select_escalation(query)
             elif sla_overdue:
                 raise HTTPException(503, "inbox_first_reply_not_installed")
+            rules_available = await rules_installed(auth.session)
+            if rules_available:
+                query = select_rule_hit(query)
         if private_filters:
             from . import inbox_collaboration_models as ic
             if unread is not None:
@@ -510,6 +524,8 @@ def router(authenticate, send):
             result["first_reply_sla_available"] = True
         if escalation_available:
             result["first_reply_escalation_available"] = True
+        if rules_available and "inbox:manage" in auth.actions:
+            result["routing_rules_available"] = True
         return result
 
     @routes.get("/v1/conversations/{conversation_id}")

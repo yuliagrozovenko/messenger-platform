@@ -3,14 +3,14 @@ import { useInboxRefresh } from './inboxRefresh';
 import { integer, record, text, Unconfirmed, usePrivatePanel, uuid, type PrivateRequest } from './inboxPrivate';
 
 type Language = 'ru' | 'en';
-type Badge = { id: string; name: string; archived: boolean };
-type Team = Badge & { version: number; mine: boolean; member_ids: string[] | null };
-export type TeamAssignment = { team: Badge | null; version: number; can_assign: boolean };
+export type TeamOption = { id: string; name: string; archived: boolean };
+type Team = TeamOption & { version: number; mine: boolean; member_ids: string[] | null };
+export type TeamAssignment = { team: TeamOption | null; version: number; can_assign: boolean };
 type Directory = { items: Team[]; next_cursor: string | null; can_manage: boolean };
 type Candidate = { membership_id: string; role: string; email?: string };
 type TeamDraft = { id: string; name: string; archived: boolean; version: number; members: string[] };
 
-function isBadge(value: unknown): value is Badge & Record<string, unknown> {
+function isBadge(value: unknown): value is TeamOption & Record<string, unknown> {
   return record(value) && uuid(value.id) && text(value.name, 80) && Boolean(value.name.trim())
     && typeof value.archived === 'boolean';
 }
@@ -27,7 +27,7 @@ export function parseTeamAssignment(value: unknown): TeamAssignment {
   return { team: value.team, version: value.version, can_assign: value.can_assign };
 }
 
-export function teamLabel(team: Badge, lang: Language) {
+export function teamLabel(team: TeamOption, lang: Language) {
   return team.archived ? `${team.name} · ${lang === 'ru' ? 'архив' : 'archived'}` : team.name;
 }
 
