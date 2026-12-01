@@ -149,3 +149,20 @@
 
 .inbox-sort { margin-top: 16px; }
 .inbox-sort label { max-width: 260px; margin-bottom: 0; }
+
+.inbox-contact {
+  padding: 18px 22px;
+  border-bottom: 1px solid #e6e7ef;
+  background: #faf8fd;
+}
+
+.inbox-contact h3 { margin: 0 0 12px; font-size: 15px; }
+.inbox-contact dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 12px;
+}
+.inbox-contact dt { font-size: 12px; color: #666b80; margin-bottom: 4px; }
+.inbox-contact dd { font-size: 13px; margin: 0; overflow-wrap: anywhere; }
+.inbox-contact dd code { color: inherit; font-size: inherit; }

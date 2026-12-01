@@ -72,3 +72,18 @@ test('Inbox requests server ordering without changing the selected account', asy
       && request.query.get('account_id') === ACCOUNT && !request.query.has('cursor'),
   )).toBe(true);
 });
+
+test('contact card appears for an authorized detail and clears on account change', async ({ page }) => {
+  const { state } = await collaborationBackend(page, 'operator');
+  Object.assign(state.thread, {
+    contact: { id: OTHER, account_id: ACCOUNT, provider_user_id: 'contact-fixture',
+      identity_evidence: 'verified_fixture', created_at: TIME },
+  });
+  await openInbox(page);
+  const card = page.getByRole('region', { name: 'Карточка контакта' });
+  await expect(card).toContainText('contact-fixture');
+  await expect(card).toContainText('verified_fixture');
+  await page.getByLabel('Аккаунт inbox', { exact: true }).selectOption(SECOND);
+  await expect(card).toHaveCount(0);
+  await expect(page.getByText('contact-fixture', { exact: true })).toHaveCount(0);
+});
