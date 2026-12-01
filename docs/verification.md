@@ -1151,7 +1151,7 @@ including revision, and the catalogue fingerprints remain exact after comparison
 Both actual profiles preserve DEV83tables/7433rows and TEST83tables/60315rows at
 strict0028 with all hashes/catalogues unchanged; their own clones are removed.
 
-The [sealed metadata qualification](../work/media-process-metadata-qualified-first.json)
+The local metadata qualification report `media-process-metadata-qualified-first.json`
 preserves75source hashes,84evidence files and2raw source snapshots. Its SHA256 is
 `90a163e2902acff059b654dac72985fbfc381f89a367b981c77015546c5cd139`.
 The seal retains the first controller's failed qualification alongside the exact-node
@@ -1272,7 +1272,7 @@ catalogues remain unchanged; every owned clone is removed. These13specific actua
 DDL cases extend the earlier213Python-copy cases; they do not qualify corrupted
 ownership rows, encrypted restoration, operational recovery or a full backend rerun.
 
-The prior [checker/source seal](../work/media-process-checker-source-qualified-first.json)
+The prior local checker/source report `media-process-checker-source-qualified-first.json`
 preserves81sources,111evidence files and11raw code/document snapshots, SHA256
 `f6355541a3dae8e17a9d74209f1ec94923ae6ca3c50f8019a50c8a25f44cb71f`.
 
