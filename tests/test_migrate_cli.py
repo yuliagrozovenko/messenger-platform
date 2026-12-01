@@ -18,12 +18,15 @@ def cli(monkeypatch):
     factory = Mock(return_value=config)
     upgrade = Mock(name="stub_upgrade")
     check = AsyncMock(name="stub_check", return_value=0)
+    install = AsyncMock(name="stub_inbox_install")
     # Replace only migrate's namespace, never inspect or modify real env values.
     monkeypatch.setattr(migrate, "os", SimpleNamespace(environ=settings, getenv=settings.get))
     monkeypatch.setattr(migrate, "Config", factory)
     monkeypatch.setattr(migrate.command, "upgrade", upgrade)
     monkeypatch.setattr(migrate, "check_schema", check)
-    return SimpleNamespace(settings=settings, config=config, factory=factory, upgrade=upgrade, check=check)
+    monkeypatch.setattr(migrate, "install_inbox_views", install)
+    return SimpleNamespace(settings=settings, config=config, factory=factory, upgrade=upgrade, check=check,
+                           install=install)
 
 
 @pytest.mark.parametrize(("arguments", "revision"), [
@@ -39,6 +42,10 @@ def test_upgrade_forwards_exact_revision_without_running_alembic(cli, arguments,
     cli.factory.assert_called_once_with()
     cli.upgrade.assert_called_once_with(cli.config, revision)
     cli.check.assert_not_called()
+    if arguments:
+        cli.install.assert_not_awaited()
+    else:
+        cli.install.assert_awaited_once_with(cli.settings["DATABASE_ADMIN_URL"], "messenger_runtime")
     assert cli.config.set_main_option.call_args_list == [
         call("script_location", str(Path(migrate.__file__).resolve().parents[1] / "migrations")),
         call("sqlalchemy.url", cli.settings["DATABASE_ADMIN_URL"].replace("%", "%%")),
@@ -52,7 +59,16 @@ def test_check_forwards_raw_url_to_readonly_check_only(cli, capsys):
     cli.factory.assert_not_called()
     cli.check.assert_awaited_once_with(cli.settings["DATABASE_ADMIN_URL"])
     cli.upgrade.assert_not_called()
+    cli.install.assert_not_awaited()
     assert capsys.readouterr().out == "No new upgrade operations detected\n"
+
+
+def test_inbox_views_installs_on_existing_checkpoint_without_alembic(cli):
+    migrate.main(["--inbox-views"])
+
+    cli.install.assert_awaited_once_with(cli.settings["DATABASE_ADMIN_URL"], "messenger_runtime")
+    cli.upgrade.assert_not_called()
+    cli.factory.assert_not_called()
 
 
 @pytest.mark.parametrize(("differences", "message"), [
