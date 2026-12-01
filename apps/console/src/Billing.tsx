@@ -186,7 +186,8 @@ export default function Billing({ lang, workspace, csrf, sessionId, onSessionInv
     mounted.current = true; epoch.current += 1; readVersion.current += 1; reading.current = null; abortAll();
     blockedRef.current = false; busyRef.current = false; setBlocked(false); setBusy(false); setLoading(false);
     dataContext.current = ''; paymentData.current = null; setCatalog(null); setSubscription(null); saveRetry(null); paymentPendingRef.current = false; setPaymentPending(false); freshRef.current = false; setFresh(false); setError(''); setNotice('');
-    void refresh(true);
+    const initial = capture();
+    queueMicrotask(() => { if (current(initial)) void refresh(true); });
     return () => { mounted.current = false; epoch.current += 1; readVersion.current += 1; reading.current = null; abortAll(); retryRef.current = null; };
   }, [workspace, csrf, sessionId]);
   useEffect(() => {

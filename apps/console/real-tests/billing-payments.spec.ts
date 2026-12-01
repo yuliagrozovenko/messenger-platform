@@ -161,7 +161,7 @@ test('real fake payments persist immutable USD invoices, apply only on explicit 
 
     // Export only the final Billing UI. Auth, factors, local mail, key reveal and
     // recovery screens remain closed; config also disables automatic captures.
-    await expect(page.getByRole('heading', { name: 'Пользователь и рабочие пространства', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Управление пространством', exact: true })).toHaveCount(0);
     await page.screenshot({ path: resolve(repository, 'work/billing-payments-real-e2e.png'), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 }); await page.getByRole('button', { name: 'EN', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Subscription and limits', exact: true })).toBeVisible();

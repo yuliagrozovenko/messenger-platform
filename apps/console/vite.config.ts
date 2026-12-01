@@ -18,6 +18,13 @@ if (target.protocol !== 'http:' || !['127.0.0.1','localhost'].includes(target.ho
 export default defineConfig({
   customLogger: logger,
   plugins: [react()],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: { groups: [{ name: 'vendor', test: /[/\\]node_modules[/\\]/ }] },
+      },
+    },
+  },
   server: {
     port: 5173, strictPort: true,
     proxy: {

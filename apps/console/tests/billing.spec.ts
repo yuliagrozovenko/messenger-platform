@@ -227,7 +227,7 @@ for (const role of ['admin', 'billing_viewer']) test(`${role} can read billing w
 
 for (const role of ['developer', 'supervisor', 'operator']) test(`${role} is not granted billing by a navigation URL`, async ({ page }) => {
   const state = await backend(page, role); await page.goto(`/?workspace=${WORKSPACE}&view=billing`);
-  await expect(page.getByRole('heading', { name: 'Пользователь и рабочие пространства', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Управление пространством', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Подписка и лимиты', exact: true })).toHaveCount(0);
   expect(state.requests.filter(item => item.path.startsWith('/v1/billing/'))).toHaveLength(0);
 });
@@ -321,7 +321,7 @@ test('API key message lab never acquires a billing view or sends a billing reque
 test('owner billing restoration waits for current MFA verification', async ({ page }) => {
   const state = await backend(page); state.mfaVerified = false;
   await page.goto(`/?workspace=${WORKSPACE}&view=billing`);
-  await expect(page.getByRole('heading', { name: 'Пользователь и рабочие пространства', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Управление пространством', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Подписка и лимиты', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Открыть подписку', exact: false })).toHaveCount(0);
   expect(state.requests.filter(item => item.path.startsWith('/v1/billing/'))).toHaveLength(0);
