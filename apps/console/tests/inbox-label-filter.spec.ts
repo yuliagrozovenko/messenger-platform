@@ -87,3 +87,33 @@ test('contact card appears for an authorized detail and clears on account change
   await expect(card).toHaveCount(0);
   await expect(page.getByText('contact-fixture', { exact: true })).toHaveCount(0);
 });
+
+test('saved views load, save current filters and restore them on demand', async ({ page }) => {
+  const { state } = await collaborationBackend(page, 'owner');
+  const views: Record<string, unknown>[] = [];
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-views`, async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { items: views, can_share: true } });
+    const body = route.request().postDataJSON();
+    views.push({ ...body, can_delete: true });
+    return route.fulfill({ status: 201, json: views.at(-1) });
+  });
+  await openInbox(page, false);
+  await page.getByRole('button', {name:'Ожидают ответа', exact:true}).click();
+  await page.getByLabel('Сортировка диалогов', {exact:true}).selectOption('oldest');
+  await page.getByRole('button', {name:'Сохранённые представления', exact:true}).click();
+  const panel = page.getByRole('region', {name:'Сохранённые представления', exact:true});
+  await panel.getByLabel('Название представления', {exact:true}).fill('Требуют внимания');
+  await panel.getByLabel('Доступ', {exact:true}).selectOption('team');
+  await panel.getByRole('button', {name:'Сохранить текущие фильтры', exact:true}).click();
+  await expect(panel.getByRole('button', {name:'Требуют внимания', exact:true})).toBeVisible();
+  expect(views[0]).toMatchObject({scope:'team', queue:'all', status:'open', sort:'oldest', needs_reply:true});
+
+  await page.getByRole('button', {name:'Решённые', exact:true}).click();
+  await page.getByLabel('Сортировка диалогов', {exact:true}).selectOption('newest');
+  const from = state.requests.length;
+  await panel.getByRole('button', {name:'Требуют внимания', exact:true}).click();
+  await expect.poll(() => state.requests.slice(from).some(request =>
+    request.path === '/v1/conversations' && request.query.get('sort') === 'oldest'
+      && request.query.get('status') === 'open' && request.query.get('needs_reply') === 'true',
+  )).toBe(true);
+});

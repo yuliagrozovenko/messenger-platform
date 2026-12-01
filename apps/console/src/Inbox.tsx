@@ -6,6 +6,7 @@ import InboxTools from './InboxTools';
 import InboxNotes from './InboxNotes';
 import InboxLabels from './InboxLabels';
 import InboxReplyInsert from './InboxReplyInsert';
+import InboxSavedViews, { type ViewFilters } from './InboxSavedViews';
 import { type Label, formatter, timezone, uuid, integer, record, label, text as boundedText, date as utcDate, Unconfirmed, plain } from './inboxPrivate';
 import './Inbox.css';
 
@@ -91,6 +92,7 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
   const [queue, setQueue] = useState('unassigned');
   const [status, setStatus] = useState('open');
   const [sort, setSort] = useState<'newest' | 'oldest'>('newest');
+  const [savedViewsOpen, setSavedViewsOpen] = useState(false);
   const [rows, setRows] = useState<Conversation[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState('');
@@ -360,6 +362,15 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
     void submit(submission);
   }
   function retryAccess() { blockedRef.current = false; setBlocked(false); setError(''); setLoading(true); feed.restart(); }
+  function applySavedView(filters: ViewFilters) {
+    setCatalogFilterLabel(null);
+    setQueue(filters.queue);
+    setStatus(filters.status);
+    setSort(filters.sort);
+    setUnread(filters.unread);
+    setNeedsReply(filters.needsReply);
+    setLabelId(filters.labelId);
+  }
   const filterLabels = [...new Map([...rows.flatMap(item => item.labels?.items ?? []), ...(detail?.labels?.items ?? []), ...(catalogFilterLabel?.account_id === account ? [catalogFilterLabel] : [])].map(item => [item.id, item])).values()];
   return <section className="inbox" aria-label={t('Общий inbox', 'Shared inbox')}>
     <div className="intro inbox-intro"><div><div className="eyebrow">INBOX</div><h1>{t('Диалоги команды', 'Team conversations')}</h1><p>{t('Назначение и ручное управление сохраняются на сервере.', 'Assignment and manual control are saved on the server.')}</p></div><button className="secondary" disabled={busy || (loading && !blocked) || !account} onClick={() => void (blocked ? retryAccess() : refresh(true))}>{t('Обновить inbox', 'Refresh inbox')}</button></div>
@@ -379,7 +390,12 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
           {t(view.ru, view.en)}
         </button>
       ))}
+      <button className="secondary" type="button" disabled={!account || blocked} aria-expanded={savedViewsOpen}
+        onClick={() => setSavedViewsOpen(value => !value)}>{t('Сохранённые представления', 'Saved views')}</button>
     </div>
+    {savedViewsOpen && account && !blocked && <InboxSavedViews account={account} lang={lang}
+      filters={{queue, status, sort, unread, needsReply, labelId}} request={privateRequest}
+      onApply={applySavedView} applyDisabled={busy || Boolean(retry)} />}
     <div className="inbox-scope"><label>{t('Аккаунт inbox', 'Inbox account')}<select aria-label={t("Аккаунт inbox", "Inbox account")} value={account} onChange={event => onAccountChange(event.target.value)}><option value="" disabled>{t('Выберите аккаунт', 'Select account')}</option>{accounts.map(item => <option key={item.id} value={item.id}>{item.name ?? item.display_name ?? item.id}</option>)}</select></label><label>{t('Очередь', 'Queue')}<select aria-label={t("Очередь", "Queue")} value={queue} onChange={event => setQueue(event.target.value)}><option value="unassigned">{t('Без назначения', 'Unassigned')}</option><option value="mine">{t('Мои', 'Mine')}</option><option value="all">{t('Все доступные', 'All accessible')}</option></select></label><label>{t('Статус диалога', 'Conversation status')}<select aria-label={t("Статус диалога", "Conversation status")} value={status} onChange={event => setStatus(event.target.value)}><option value="open">{t('Открытые', 'Open')}</option><option value="resolved">{t('Решённые', 'Resolved')}</option><option value="">{t('Все статусы', 'All statuses')}</option></select></label></div>
     <div className="inbox-sort">
       <label>{t('Сортировка диалогов', 'Sort conversations')}

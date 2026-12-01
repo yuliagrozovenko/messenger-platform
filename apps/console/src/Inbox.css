@@ -166,3 +166,17 @@
 .inbox-contact dt { font-size: 12px; color: #666b80; margin-bottom: 4px; }
 .inbox-contact dd { font-size: 13px; margin: 0; overflow-wrap: anywhere; }
 .inbox-contact dd code { color: inherit; font-size: inherit; }
+
+.inbox-saved-views { margin-top: 14px; padding: 18px; }
+.inbox-saved-views h3 { margin: 0; }
+.inbox-saved-views ul { padding: 0; list-style: none; }
+.inbox-saved-views li, .inbox-saved-views form {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.inbox-saved-views li { align-items: center; margin-bottom: 8px; }
+.inbox-saved-views li span { color: #666b80; font-size: 13px; }
+.inbox-saved-views li button { max-width: 100%; overflow-wrap: anywhere; }
+.inbox-saved-views form label { margin: 0; }
