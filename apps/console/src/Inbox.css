@@ -205,3 +205,14 @@
 }
 .inbox-notification-panel li p { margin: 0 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .inbox-notification-panel time { color: #666b80; font-size: 12px; }
+
+.inbox-contact-profile { margin-top: 14px; }
+.inbox-contact-profile section { margin-top: 12px; }
+.inbox-contact-profile form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+.inbox-contact-profile form label { margin: 0; min-width: 0; }
+.inbox-contact-profile form .primary { width: auto; }

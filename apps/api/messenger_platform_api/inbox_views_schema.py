@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 SCHEMA = "messenger_inbox_views"
 TABLE = f"{SCHEMA}.saved_views"
 FAVORITES = f"{SCHEMA}.favorites"
+CONTACT_PROFILES = f"{SCHEMA}.contact_profiles"
 
 
 async def install(url: str, runtime_role: str) -> None:
@@ -85,5 +86,33 @@ async def install(url: str, runtime_role: str) -> None:
                 await connection.exec_driver_sql(
                     f"CREATE POLICY personal_favorites ON {FAVORITES} USING ({scope}) WITH CHECK ({scope})")
                 await connection.exec_driver_sql(f'GRANT SELECT, INSERT, DELETE ON {FAVORITES} TO "{runtime_role}"')
+            profiles_exist = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{CONTACT_PROFILES}') IS NOT NULL")).scalar_one()
+            if not profiles_exist:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {CONTACT_PROFILES} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        contact_id uuid NOT NULL,
+                        name text NOT NULL CHECK (char_length(name) <= 120),
+                        organization text NOT NULL CHECK (char_length(organization) <= 120),
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        PRIMARY KEY (tenant_id, account_id, contact_id),
+                        FOREIGN KEY (tenant_id, account_id, contact_id)
+                            REFERENCES public.contacts (tenant_id, account_id, id) ON DELETE CASCADE
+                    )
+                """)
+                await connection.exec_driver_sql(f"ALTER TABLE {CONTACT_PROFILES} ENABLE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(f"ALTER TABLE {CONTACT_PROFILES} FORCE ROW LEVEL SECURITY")
+                scope = """tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+                    AND account_id = NULLIF(current_setting('app.saved_view_account', true), '')::uuid"""
+                manage = f"{scope} AND current_setting('app.saved_view_manager', true) = 'true'"
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY read_contact_profile ON {CONTACT_PROFILES} FOR SELECT USING ({scope})")
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY add_contact_profile ON {CONTACT_PROFILES} FOR INSERT WITH CHECK ({manage})")
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY update_contact_profile ON {CONTACT_PROFILES} FOR UPDATE USING ({manage}) WITH CHECK ({manage})")
+                await connection.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON {CONTACT_PROFILES} TO "{runtime_role}"')
     finally:
         await engine.dispose()

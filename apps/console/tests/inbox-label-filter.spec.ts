@@ -139,3 +139,37 @@ test('Inbox opens a saved favorite after the conversation selection is cleared',
   await panel.getByRole('button', {name:linkName, exact:true}).click();
   await expect(page.getByRole('region', {name:'Переписка диалога', exact:true})).toContainText('Live customer text');
 });
+
+test('contact profiles support versioned editing and safe recovery from a conflicting edit', async ({ page }) => {
+  const { state } = await collaborationBackend(page, 'owner');
+  Object.assign(state.thread, {
+    contact: { id: OTHER, account_id: ACCOUNT, provider_user_id: 'contact-profile-fixture',
+      identity_evidence: 'requested_destination', created_at: TIME },
+  });
+  let profile = { contact_id: OTHER, name: '', organization: '', version: 0, can_edit: true };
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-contact-profiles/${OTHER}`, async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: profile });
+    const data = route.request().postDataJSON();
+    if (data.expected_version !== profile.version) {
+      return route.fulfill({ status:409, json:{error:{code:'contact_profile_version_conflict'}} });
+    }
+    profile = {...profile, name:data.name, organization:data.organization, version:profile.version+1};
+    return route.fulfill({json:profile});
+  });
+  await openInbox(page);
+  await page.getByRole('button', {name:'Профиль клиента', exact:true}).click();
+  const panel = page.getByRole('region', {name:'Профиль клиента', exact:true});
+  const name = panel.getByLabel('Имя клиента', {exact:true});
+  const save = panel.getByRole('button', {name:'Сохранить профиль', exact:true});
+  await name.fill('Тестовый клиент');
+  await panel.getByLabel('Организация', {exact:true}).fill('Тестовая команда');
+  await save.click();
+  await expect(panel.getByRole('status')).toContainText('Профиль сохранён.');
+  profile = {...profile, name:'Обновление коллеги', version:2};
+  await name.fill('Мой черновик');
+  await save.click();
+  await expect(panel.getByRole('alert')).toContainText('Профиль уже изменился.');
+  await expect(name).toHaveValue('Мой черновик');
+  await panel.getByRole('button', {name:'Загрузить актуальный профиль', exact:true}).click();
+  await expect(name).toHaveValue('Обновление коллеги');
+});
