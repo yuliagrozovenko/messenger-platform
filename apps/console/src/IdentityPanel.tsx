@@ -6,7 +6,7 @@ import WebhookManagement from './WebhookManagement';
 import { readWorkspaceLocation, saveWorkspaceLocation, type WorkspaceView } from './sessionLocation';
 
 export type MfaReplacement={id:string;expires_at:string};
-export type UserSession={workspaceId:string;csrf:string;email:string;userId?:string;role?:string;locale?:string;timezone?:string;consoleView?:'messages'|'inbox'|'billing';accountId?:string;sessionId?:string;mfaVerified?:boolean;mfaEnrolled?:boolean;mfaEnrollmentExpiresAt?:string|null;authenticationMethod?:string;recoveryCodesRemaining?:number;recoveryReplacementExpiresAt?:string|null;mfaReplacement?:MfaReplacement|null};
+export type UserSession={workspaceId:string;workspaceName?:string;csrf:string;email:string;userId?:string;role?:string;locale?:string;timezone?:string;consoleView?:'messages'|'inbox'|'billing';accountId?:string;sessionId?:string;mfaVerified?:boolean;mfaEnrolled?:boolean;mfaEnrollmentExpiresAt?:string|null;authenticationMethod?:string;recoveryCodesRemaining?:number;recoveryReplacementExpiresAt?:string|null;mfaReplacement?:MfaReplacement|null};
 type IdentityStatus={id?:string;locale?:string;timezone?:string;mfa_verified:boolean;mfa_enrolled?:boolean;mfa_enrollment_expires_at?:string|null;session_id?:string;authentication_method?:string;recovery_codes_remaining?:number;recovery_replacement_expires_at?:string|null;mfa_replacement?:MfaReplacement|null};
 type Workspace={id:string;name:string;region:string;role:string};
 type Account={id:string;name:string;connector_type:string;status:string};
@@ -104,12 +104,12 @@ export default function IdentityPanel({lang,onOpen,initialSession,onSignedOut,on
     const chosen=await chooseWorkspace(initialSession.workspaceId,rows,initialSession.accountId,restoreView!=='billing');
     if(restoreView==='billing'&&selected&&['owner','admin','billing_viewer'].includes(selected.role)&&(selected.role!=='owner'||mfaVerified.current)){
       saveWorkspaceLocation(selected.id,'','billing');
-      onOpen({...initialSession,workspaceId:selected.id,accountId:'',role:selected.role,consoleView:'billing',...statusProps(me)});
+      onOpen({...initialSession,workspaceId:selected.id,workspaceName:selected.name,accountId:'',role:selected.role,consoleView:'billing',...statusProps(me)});
       return;
     }
     if((restoreView==='messages'||restoreView==='inbox')&&chosen&&selected&&['owner','admin','supervisor','operator'].includes(selected.role)){
       saveWorkspaceLocation(selected.id,chosen,restoreView);
-      onOpen({...initialSession,workspaceId:selected.id,accountId:chosen,role:selected.role,consoleView:restoreView,...statusProps(me)});
+      onOpen({...initialSession,workspaceId:selected.id,workspaceName:selected.name,accountId:chosen,role:selected.role,consoleView:restoreView,...statusProps(me)});
     }
   });return()=>{mounted.current=false;busyRef.current=false;sessionVersion.current++;workspaceVersion.current++;operationVersion.current++}},[]);
   async function importMail(file:File,purpose:'verify_email'|'reset_password'){
@@ -181,7 +181,7 @@ export default function IdentityPanel({lang,onOpen,initialSession,onSignedOut,on
   }
   async function cancelReplacement(){if(!replacement)return;await mfaMutation('/v1/auth/mfa/replacement/cancel',{replacement_id:replacement.id});setReplacement(null);setReplacementQr('');setReplacementOtp('');setNotice(t('Замена отменена. Прежний аутентификатор продолжает работать.','Replacement cancelled. The previous authenticator remains active.'))}
   async function copyRecoveryCodes(){const scope=captureScope();await navigator.clipboard.writeText(recoveryCodes.join('\n'));assertScope(scope);setNotice(t('Резервные коды скопированы. Сохраните их в безопасном месте.','Recovery codes copied. Store them in a safe place.'))}
-  function openConsole(view:'messages'|'inbox'|'billing'='messages'){saveWorkspaceLocation(workspace,account,view);onOpen({workspaceId:workspace,accountId:account,csrf,email,userId:userId.current,role:selectedRole,locale:userLocale.current,timezone:userTimezone.current,consoleView:view,sessionId:sessionId.current,mfaVerified:mfa,mfaEnrolled,mfaEnrollmentExpiresAt:mfaPending,authenticationMethod,recoveryCodesRemaining:recoveryRemaining??undefined,recoveryReplacementExpiresAt:recoveryWindow,mfaReplacement:replacement})}
+  function openConsole(view:'messages'|'inbox'|'billing'='messages'){saveWorkspaceLocation(workspace,account,view);onOpen({workspaceId:workspace,workspaceName:workspaces.find(item=>item.id===workspace)?.name,accountId:account,csrf,email,userId:userId.current,role:selectedRole,locale:userLocale.current,timezone:userTimezone.current,consoleView:view,sessionId:sessionId.current,mfaVerified:mfa,mfaEnrolled,mfaEnrollmentExpiresAt:mfaPending,authenticationMethod,recoveryCodesRemaining:recoveryRemaining??undefined,recoveryReplacementExpiresAt:recoveryWindow,mfaReplacement:replacement})}
   return <section className="panel identity-panel"><div className="panel-title"><h2>{t('Пользователь и рабочие пространства','User & workspaces')}</h2><span className="pill">LOCAL</span></div>
     <div className="identity-content">{!logged?<>
       <div className="identity-tabs">{(['login','register','verify','reset'] as const).map((item,index)=><button key={item} disabled={busy} className={mode===item||(item==='reset'&&mode==='reset-complete')?'selected':''} onClick={()=>{setMode(item);setPassword('');setOtp('');setRecoveryCode('');setLoginFactor('otp');setVerification('');setResetToken('');setError('');setNotice('')}}>{[t('Вход','Sign in'),t('Регистрация','Register'),t('Проверка email','Verify email'),t('Сброс пароля','Reset password')][index]}</button>)}</div>

@@ -310,7 +310,7 @@ test('MFA session renewal updates the outer console CSRF used by header logout',
   await page.getByLabel('Код аутентификатора', { exact: true }).fill('123456');
   await page.getByRole('button', { name: 'Подтвердить MFA', exact: true }).click();
   await expect(page.getByText('MFA включена. Сессия обновлена.', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'К сообщениям', exact: true }).click();
+  await page.getByRole('button', { name: 'Лаборатория сообщений', exact: true }).click();
   await page.getByRole('button', { name: 'Выйти', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Вход и регистрация', exact: true })).toBeVisible();
   expect(state.requests.find(item => item.path === '/v1/auth/logout')!.headers['x-csrf-token']).toBe('synthetic-renewed-csrf');

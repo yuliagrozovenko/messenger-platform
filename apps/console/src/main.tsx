@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import IdentityPanel, { type UserSession } from './IdentityPanel';
 import Inbox from './Inbox';
 import Billing from './Billing';
+import ConsoleShell from './ConsoleShell';
 import { readWorkspaceLocation, saveWorkspaceLocation, type WorkspaceView } from './sessionLocation';
 import './style.css';
 
@@ -64,9 +65,14 @@ function App() {
     setManagingIdentity(false);setIdentityOpen(false);setHasMessageConsole(true);setRestoreView('access');
     saveWorkspaceLocation(value.workspaceId,value.accountId,view);
   }
-  function toggleIdentity(){
-    epoch.current++;setManagingIdentity(value=>!value);setRestoreView('access');setBusy(false);
-    if(session)saveWorkspaceLocation(session.workspaceId,account,managingIdentity?consoleView:'access');
+  function navigate(view: WorkspaceView) {
+    if (view === 'access') {
+      epoch.current++;setManagingIdentity(true);setRestoreView('access');setBusy(false);
+      if (session) saveWorkspaceLocation(session.workspaceId,account,'access');
+    } else {
+      setManagingIdentity(false);
+      chooseConsoleView(view);
+    }
   }
   async function request(path:string,init:RequestInit={}) {
     const authHeaders:Record<string,string>=session?{'X-Workspace-ID':session.workspaceId,'X-CSRF-Token':session.csrf}:{Authorization:`Bearer ${key}`};
@@ -113,19 +119,21 @@ function App() {
   function chooseConsoleView(view:'messages'|'inbox'|'billing'){epoch.current++;setConsoleView(view);setMessages([]);setUsage(null);setLast(null);setBody('');setNotice('');setError('');setBusy(false);if(session)saveWorkspaceLocation(session.workspaceId,account,view);}
   function identitySignedOut(){epoch.current++;bootstrapAbort.current?.abort();setBootstrap('anonymous');setConsoleView('messages');setHasMessageConsole(false);saveWorkspaceLocation();setSession(null);setKey('');setDraftKey('');setAccounts([]);setAccount('');setMessages([]);setUsage(null);setLast(null);setError('');setNotice('');setBody('');setBusy(false);setIdentityOpen(true);setManagingIdentity(false);}
   function identitySessionRenewed(csrf:string,sessionId?:string,status?:Partial<UserSession>){epoch.current++;setSession(value=>value?{...value,csrf,sessionId:sessionId??value.sessionId,mfaVerified:true,mfaEnrolled:true,mfaEnrollmentExpiresAt:null,...status}:null);setBusy(false);}
-  return <div className="shell">
-    <aside><a className="brand" href="/" aria-label="Messenger Platform"><span className="logo">m<span>·</span></span><div>messenger<small>PLATFORM</small></div></a>
-      <div className="workspace"><span className="avatar">S</span><div>{t.workspace}<small>Sandbox · local</small></div><span>⌄</span></div>
-      <div className="nav active"><span>◫</span>{t.title}</div><a className="nav" href="http://127.0.0.1:8000/docs" target="_blank" rel="noreferrer"><span>⌘</span>{t.api} ↗</a>
-      <p className="aside-heading">{t.accounts}</p><div className="account-list">{accounts.map(a=><button className={account===a.id?'account chosen':'account'} key={a.id} onClick={()=>{chooseAccount(a.id)}}><span className="status-dot"/><div>{a.name ?? a.display_name ?? 'Simulator'}<small>{a.connector_type ?? 'simulator'}</small></div></button>)}{!accounts.length&&<p className="muted small">{consoleView==='billing'&&billingEnabled&&!managingIdentity?(lang==='ru'?'Выбор аккаунта не требуется':'No account selection required'):t.noAccounts}</p>}</div>
-      <div className="aside-footer"><span className="status-dot"/>{t.phase}<small>v0.1.0 · development</small></div>
-    </aside>
-    <main><header><div className="breadcrumb">Messenger Platform <span>/</span> Sandbox</div><div className="header-actions"><button className="lang" onClick={()=>setLang(lang==='ru'?'en':'ru')}>{lang==='ru'?'EN':'RU'}</button>{session&&<button className="quiet" disabled={managingIdentity&&!hasMessageConsole} onClick={toggleIdentity}>{managingIdentity?(consoleView==='billing'?(lang==='ru'?'К подписке':'Back to subscription'):(lang==='ru'?'К сообщениям':'Back to messages')):(lang==='ru'?'Управление доступом':'Manage access')}</button>}{key&&<button className="quiet" onClick={logout}>{t.out}</button>}<span className="avatar mini">S</span></div></header>
-      <section className="page">{!((consoleView==='inbox'&&inboxEnabled||consoleView==='billing'&&billingEnabled)&&!managingIdentity)&&<><div className="intro"><div><div className="eyebrow">{t.sandbox}</div><h1>{t.title}</h1><p>{t.subtitle}</p></div><button className="secondary" onClick={()=>void refresh()} disabled={!key||busy||managingIdentity}>↻ {t.refresh}</button></div>
-      <div className="banner"><span className="banner-icon">◇</span><p>{t.warning}</p><span className="pill">SIMULATOR</span></div></>}
-      {key&&(inboxEnabled||billingEnabled)&&!managingIdentity&&<div className="auth-choice inbox-view-switch" aria-label={lang==='ru'?'Раздел кабинета':'Console view'}>{inboxEnabled&&<><button className={consoleView==='messages'?'selected':''} onClick={()=>chooseConsoleView('messages')}>{lang==='ru'?'Лаборатория сообщений':'Message lab'}</button><button className={consoleView==='inbox'?'selected':''} onClick={()=>chooseConsoleView('inbox')}>{lang==='ru'?'Общий inbox':'Shared inbox'}</button></>}{billingEnabled&&<button className={consoleView==='billing'?'selected':''} onClick={()=>chooseConsoleView('billing')}>{lang==='ru'?'Подписка и лимиты':'Subscription and limits'}</button>}</div>}
+  const currentView = key ? (managingIdentity ? 'access' : consoleView) : undefined;
+  const views: WorkspaceView[] = [];
+  if (!session || hasMessageConsole) {
+    if (!session || inboxEnabled) views.push('messages');
+    if (inboxEnabled) views.push('inbox');
+    if (billingEnabled) views.push('billing');
+  }
+  if (session) views.push('access');
+  return <ConsoleShell lang={lang} onLanguage={()=>setLang(lang==='ru'?'en':'ru')}
+    view={currentView} workspace={session?.workspaceName} email={session?.email}
+    views={views} onNavigate={navigate} onSignOut={key ? logout : undefined}>
+      {currentView==='messages'&&<><div className="intro"><div><h1>{t.title}</h1><p>{t.subtitle}</p></div><button className="secondary" onClick={()=>void refresh()} disabled={busy}>↻ {t.refresh}</button></div>
+      <div className="banner"><span className="banner-icon" aria-hidden="true">◇</span><p>{t.warning}</p></div></>}
       {bootstrap==='reauthenticate'&&<div className="feedback error" role="status">{lang==='ru'?'Эта сессия создана до поддержки восстановления. Для продолжения войдите снова; выход на сервере не выполнялся.':'This session predates session restoration. Sign in again to continue; the server session has not been signed out.'}</div>}
-      {(bootstrap==='checking'||bootstrap==='unavailable')?<section className="panel signin" aria-label={lang==='ru'?'Проверка сессии':'Session check'}><h2>{bootstrap==='checking'?(lang==='ru'?'Проверяем сессию…':'Checking session…'):(lang==='ru'?'Не удалось проверить сессию':'Could not check the session')}</h2><p>{lang==='ru'?'Состояние входа пока не подтверждено. Можно повторить проверку или выбрать способ входа.':'The sign-in state is not yet confirmed. Retry the check or choose a sign-in method.'}</p><button className="secondary" disabled={bootstrap==='checking'} onClick={()=>void restoreSession()}>{lang==='ru'?'Повторить проверку сессии':'Retry session check'}</button><button className="quiet" onClick={()=>useAnonymousMode(false)}>{lang==='ru'?'Использовать API key':'Use API key'}</button><button className="quiet" onClick={()=>useAnonymousMode(true)}>{lang==='ru'?'Войти с паролем':'Sign in with password'}</button></section>:managingIdentity&&session?<IdentityPanel lang={lang} initialSession={session} onSignedOut={identitySignedOut} onSessionRenewed={identitySessionRenewed} restoreView={restoreView} onOpen={openConsole}/>:!key?<><div className="auth-choice"><button className={!identityOpen?'selected':''} onClick={()=>useAnonymousMode(false)}>API key</button><button className={identityOpen?'selected':''} onClick={()=>useAnonymousMode(true)}>{lang==='ru'?'Вход и регистрация':'Sign in & register'}</button></div>{identityOpen?<IdentityPanel lang={lang} onOpen={openConsole}/>:<section className="panel signin"><div className="number">01</div><h2>{t.connect}</h2><p className="muted">{t.keyHint}</p><form onSubmit={e=>{e.preventDefault();epoch.current++;bootstrapAbort.current?.abort();setBootstrap('anonymous');saveWorkspaceLocation();setSession(null);setKey(draftKey);setDraftKey('')}}><label>{t.key}<input required type="password" autoComplete="off" value={draftKey} onChange={e=>setDraftKey(e.target.value)} placeholder="mp_…"/></label><button className="primary" type="submit">{t.connect} →</button></form></section>}</>:<>
+      {(bootstrap==='checking'||bootstrap==='unavailable')?<section className="panel signin" aria-label={lang==='ru'?'Проверка сессии':'Session check'}><h2>{bootstrap==='checking'?(lang==='ru'?'Проверяем сессию…':'Checking session…'):(lang==='ru'?'Не удалось проверить сессию':'Could not check the session')}</h2><p>{lang==='ru'?'Состояние входа пока не подтверждено. Можно повторить проверку или выбрать способ входа.':'The sign-in state is not yet confirmed. Retry the check or choose a sign-in method.'}</p><button className="secondary" disabled={bootstrap==='checking'} onClick={()=>void restoreSession()}>{lang==='ru'?'Повторить проверку сессии':'Retry session check'}</button><button className="quiet" onClick={()=>useAnonymousMode(false)}>{lang==='ru'?'Использовать API key':'Use API key'}</button><button className="quiet" onClick={()=>useAnonymousMode(true)}>{lang==='ru'?'Войти с паролем':'Sign in with password'}</button></section>:managingIdentity&&session?<IdentityPanel lang={lang} initialSession={session} onSignedOut={identitySignedOut} onSessionRenewed={identitySessionRenewed} restoreView={restoreView} onOpen={openConsole}/>:!key?<><div className="auth-choice"><button className={!identityOpen?'selected':''} onClick={()=>useAnonymousMode(false)}>API key</button><button className={identityOpen?'selected':''} onClick={()=>useAnonymousMode(true)}>{lang==='ru'?'Вход и регистрация':'Sign in & register'}</button></div>{identityOpen?<IdentityPanel lang={lang} onOpen={openConsole}/>:<section className="panel signin"><h2>{t.connect}</h2><p className="muted">{t.keyHint}</p><form onSubmit={e=>{e.preventDefault();epoch.current++;bootstrapAbort.current?.abort();setBootstrap('anonymous');saveWorkspaceLocation();setSession(null);setKey(draftKey);setDraftKey('')}}><label>{t.key}<input required type="password" autoComplete="off" value={draftKey} onChange={e=>setDraftKey(e.target.value)} placeholder="mp_…"/></label><button className="primary" type="submit">{t.connect} →</button></form></section>}</>:<>
       {consoleView==='billing'&&billingEnabled&&session?<Billing key={`${session.workspaceId}:${session.sessionId??session.userId??''}:${session.csrf}`} lang={lang} workspace={session.workspaceId} csrf={session.csrf} sessionId={session.sessionId??session.userId??''} onSessionInvalid={identitySignedOut}/>:consoleView==='inbox'&&inboxEnabled&&session?<Inbox key={`${session.workspaceId}:${account}:${session.sessionId??session.userId??''}:${session.csrf}`} lang={lang} workspace={session.workspaceId} account={account} csrf={session.csrf} sessionId={session.sessionId??session.userId??''} locale={session.locale} userTimezone={session.timezone} role={session.role} accounts={accounts} onAccountChange={chooseAccount} onSessionInvalid={identitySignedOut}/>:<>
       <div className="stats"><div className="stat"><span>{t.accounts}</span><strong>{accounts.length.toString().padStart(2,'0')}</strong><small>simulator</small></div><div className="stat"><span>{t.history}</span><strong>{messages.length.toString().padStart(2,'0')}</strong><small>{t.note}</small></div><div className="stat"><span>{t.channels}</span><strong>MAX <span className="plus">+ WhatsApp</span></strong><small className="amber">{t.gate}</small></div></div>
       <div className="columns"><section className="panel history"><div className="panel-title"><h2>{t.history}</h2><span className="count">{messages.length}</span></div><div className="table-wrap"><table><thead><tr><th>{t.content}</th><th>{t.state}</th><th>{t.time}</th></tr></thead><tbody>{messages.map(m=><tr key={m.id ?? m.message_id}><td><p className="message-text">{m.content?.text ?? m.text ?? '—'}</p><code>{(m.id??m.message_id??'').slice(0,12)}</code></td><td><span className={`state ${m.status}`}>{m.status}</span><small className="synthetic">synthetic</small></td><td className="time">{m.created_at?new Date(m.created_at).toLocaleString(lang==='ru'?'ru-RU':'en-US'): '—'}</td></tr>)}</tbody></table></div>{!messages.length&&<div className="empty"><span>↗</span><h3>{t.empty}</h3><p>{t.note}</p></div>}</section>
@@ -134,7 +142,6 @@ function App() {
       </>}
       </>}
       {error&&<div role="alert" className="feedback error">{error}</div>}{notice&&<div role="status" className="feedback success">{notice}</div>}
-      <footer>Messenger Platform <span>·</span> {t.phase}<span className="footer-right">{lang==='ru'?'Реальные подключения не активированы':'Real connections are not activated'}</span></footer>
-      </section></main></div>;
+  </ConsoleShell>;
 }
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
