@@ -5,7 +5,7 @@ import json
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import func, insert, select, text, update
+from sqlalchemy import case as sql_case, func, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from messenger_platform_api import (
@@ -268,3 +268,29 @@ async def test_note_only_match_expiring_during_actual_final_identity_wait_return
     finally:
         proceed.set()
         await drain(pending)
+
+
+async def test_oldest_activity_paginates_tied_conversations_without_reusing_cursor_for_newest(control_case):
+    case = control_case
+    identifiers = await three_note_threads(case)
+    timestamp = utcnow()
+    async with tenant_session(case.base.engine, case.tenant) as session:
+        await session.execute(update(cm.conversations).where(cm.conversations.c.id.in_(identifiers))
+            .values(created_at=timestamp,
+                last_activity_at=sql_case((cm.conversations.c.last_activity_at.is_not(None), timestamp))))
+    params = {"account_id": str(case.account_id), "limit": 1}
+    first = await list_threads(case, sort="oldest", **params)
+    assert first.status_code == 200 and first.json()["next_cursor"]
+    cursor = first.json()["next_cursor"]
+    wrong_order = await list_threads(case, cursor=cursor, **params)
+    assert wrong_order.status_code == 422
+    seen = [first.json()["items"][0]["id"]]
+    while cursor:
+        response = await list_threads(case, cursor=cursor, sort="oldest", **params)
+        assert response.status_code == 200
+        page = response.json()
+        seen.extend(row["id"] for row in page["items"])
+        cursor = page["next_cursor"]
+    assert seen == sorted(map(str, identifiers))
+    newest = await list_threads(case, **params)
+    assert newest.json()["items"][0]["id"] == seen[-1]

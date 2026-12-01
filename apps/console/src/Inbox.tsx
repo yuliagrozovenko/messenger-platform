@@ -84,6 +84,7 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
   const t = (ru: string, en: string) => lang === 'ru' ? ru : en;
   const [queue, setQueue] = useState('unassigned');
   const [status, setStatus] = useState('open');
+  const [sort, setSort] = useState<'newest' | 'oldest'>('newest');
   const [rows, setRows] = useState<Conversation[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState('');
@@ -183,6 +184,7 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
     const version = ++listVersion.current;
     const query = new URLSearchParams({ account_id: account, queue, limit: '30' });
     if (status) query.set('status', status);
+    if (sort === 'oldest') query.set('sort', sort);
     if (unread) query.set('unread', 'true'); if (needsReply) query.set('needs_reply', 'true'); if (labelId) query.set('label_id', labelId);
     if (append && cursor) query.set('cursor', cursor);
     const data = await api(`/v1/conversations?${query}`, scope, background ? { headers: { 'X-MP-Background': '1' } } : {});
@@ -251,7 +253,7 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
       mounted.current = false; epoch.current += 1; threadEpoch.current += 1; abortAll();
       draftRef.current = ''; retryRef.current = null; timelineRef.current = []; beforeRef.current = null;
     };
-  }, [workspace, account, csrf, sessionId, queue, status, unread, needsReply, labelId]);
+  }, [workspace, account, csrf, sessionId, queue, status, unread, needsReply, labelId, sort]);
   useEffect(() => {
     threadEpoch.current += 1; detailVersion.current += 1; operationVersion.current += 1;
     busyRef.current = false; setBusy(false); setDetail(null); clearTimeline(); setAssignees([]); setAssignee(''); setText(''); saveRetry(null); if (!blockedRef.current) setError(''); setNotice('');
@@ -373,6 +375,15 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
       ))}
     </div>
     <div className="inbox-scope"><label>{t('Аккаунт inbox', 'Inbox account')}<select aria-label={t("Аккаунт inbox", "Inbox account")} value={account} onChange={event => onAccountChange(event.target.value)}><option value="" disabled>{t('Выберите аккаунт', 'Select account')}</option>{accounts.map(item => <option key={item.id} value={item.id}>{item.name ?? item.display_name ?? item.id}</option>)}</select></label><label>{t('Очередь', 'Queue')}<select aria-label={t("Очередь", "Queue")} value={queue} onChange={event => setQueue(event.target.value)}><option value="unassigned">{t('Без назначения', 'Unassigned')}</option><option value="mine">{t('Мои', 'Mine')}</option><option value="all">{t('Все доступные', 'All accessible')}</option></select></label><label>{t('Статус диалога', 'Conversation status')}<select aria-label={t("Статус диалога", "Conversation status")} value={status} onChange={event => setStatus(event.target.value)}><option value="open">{t('Открытые', 'Open')}</option><option value="resolved">{t('Решённые', 'Resolved')}</option><option value="">{t('Все статусы', 'All statuses')}</option></select></label></div>
+    <div className="inbox-sort">
+      <label>{t('Сортировка диалогов', 'Sort conversations')}
+        <select aria-label={t('Сортировка диалогов', 'Sort conversations')} value={sort} disabled={!account || blocked || busy || Boolean(retry)}
+          onChange={event => setSort(event.target.value === 'oldest' ? 'oldest' : 'newest')}>
+          <option value="newest">{t('Сначала недавняя активность', 'Recent activity first')}</option>
+          <option value="oldest">{t('Сначала давняя активность', 'Oldest activity first')}</option>
+        </select>
+      </label>
+    </div>
     <div className="inbox-collaboration-bar"><label className="inbox-check"><input type="checkbox" checked={unread} onChange={event => setUnread(event.target.checked)} />{t('Непрочитанные в панели', 'Unread in panel')}</label><label className="inbox-check"><input type="checkbox" checked={needsReply} onChange={event => setNeedsReply(event.target.checked)} />{t('Требуют ответа', 'Need a reply')}</label><label>{t('Фильтр по метке', 'Label filter')}<select aria-label={t('Фильтр по метке','Label filter')} value={labelId} onChange={event => setLabelId(event.target.value)}><option value="">{t('Все метки', 'All labels')}</option>{filterLabels.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}{labelId && !filterLabels.some(item => item.id === labelId) && <option value={labelId}>{labelId}</option>}</select></label><button className="secondary" disabled={blocked || !account} aria-expanded={toolsOpen} onClick={() => {setToolsActivated(true);setToolsOpen(value => !value)}}>{t('Совместная работа', 'Collaboration')}</button></div>
     <div className={`inbox-feed ${feed.mode}`} role="status" aria-label={t('Обновление inbox','Inbox updates')}><strong>{feed.mode==='connected'?t('Обновления подключены','Updates connected'):feed.mode==='degraded'?t('Поток недоступен: резервное обновление','Stream unavailable: fallback refresh'):feed.mode==='paused'?t('Обновления приостановлены','Updates paused'):feed.mode==='blocked'?t('Доступ изменился','Access changed'):t('Подключение обновлений…','Connecting updates…')}</strong><span>{feed.mode==='connected'?t('Изменения обновляются по сигналу; сроки хранения проверяются каждые 30 секунд.','Changes refresh on a signal; retention is checked every 30 seconds.'):feed.mode==='degraded'?t('Проверка каждые 5 секунд при видимой странице.','Checks every 5 seconds while this page is visible.'):t('Фоновые обновления не продлевают неактивную сессию.','Background updates do not extend an idle session.')}</span></div><p className="muted inbox-poll-note">{t('Отметка панели касается только видимого входящего; прочтение у провайдера и потребность в ответе учитываются отдельно.','Panel read marks only visible incoming; provider read and need for a reply are separate.')}</p>
     <p className="muted inbox-timezone">{t('Часовой пояс отображения', 'Display timezone')}: <strong>{zone}</strong>{!userTimezone || zone !== userTimezone ? ` · ${t('сохранённый пояс не получен; показан UTC', 'saved timezone unavailable; UTC displayed')}` : ''}. {t('Изменение часового пояса в профиле пока недоступно.', 'Profile timezone editing is not yet available.')}</p>

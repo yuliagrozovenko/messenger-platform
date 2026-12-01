@@ -60,3 +60,15 @@ test('quick queues replace advanced filters and keep requests scoped to the sele
     )?.method).toBe('GET');
   }
 });
+
+test('Inbox requests server ordering without changing the selected account', async ({ page }) => {
+  const { state } = await collaborationBackend(page, 'operator');
+  await openInbox(page, false);
+  const sort = page.getByLabel('Сортировка диалогов', { exact: true });
+  const from = state.requests.length;
+  await sort.selectOption('oldest');
+  await expect.poll(() => state.requests.slice(from).some(request =>
+    request.path === '/v1/conversations' && request.query.get('sort') === 'oldest'
+      && request.query.get('account_id') === ACCOUNT && !request.query.has('cursor'),
+  )).toBe(true);
+});

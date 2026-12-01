@@ -146,3 +146,6 @@
   color: #44318c;
   font-weight: 650;
 }
+
+.inbox-sort { margin-top: 16px; }
+.inbox-sort label { max-width: 260px; margin-bottom: 0; }

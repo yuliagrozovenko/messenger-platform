@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
-from sqlalchemy import and_, func, insert, literal_column, or_, select, text, update
+from sqlalchemy import func, insert, literal_column, or_, select, text, tuple_, update
 
 from . import conversation_models as cm, models as m
 from .identity import current_user
@@ -301,6 +301,7 @@ def router(authenticate, send):
             status: Literal["open", "resolved"] | None = None, cursor: str | None = None,
             q: str | None = None, label_id: UUID | None = None,
             unread: bool | None = None, needs_reply: bool | None = None,
+            sort: Literal["newest", "oldest"] = "newest",
             limit: int = Query(50, ge=1, le=100), auth=Depends(authenticate)):
         private_filters = q is not None or label_id is not None or unread is not None or needs_reply is not None
         if auth.key_id is not None and private_filters:
@@ -318,13 +319,15 @@ def router(authenticate, send):
         key, member = await revalidate_read(auth, request, account_id,
             action="inbox:read" if auth.key_id is None else "messages:read")
         query_hash = None
-        if private_filters:
+        if private_filters or sort == "oldest":
             from .inbox_catalog import fingerprint
             query_hash = fingerprint("conversation_filters", account_id=str(account_id) if account_id else None,
                 queue=queue, status=status, q=q, label_id=str(label_id) if label_id else None,
                 unread=unread, needs_reply=needs_reply, membership_id=str(auth.membership_id),
                 membership_generation=auth.membership_generation,
                 account_scope=sorted(str(identifier) for identifier in auth.account_ids))
+            if sort == "oldest":
+                query_hash = fingerprint("conversation_sort", filters=query_hash, sort=sort)
         query = select(cm.conversations).where(cm.conversations.c.account_id.in_(auth.account_ids))
         if account_id is not None:
             query = query.where(cm.conversations.c.account_id == account_id)
@@ -386,10 +389,15 @@ def router(authenticate, send):
             query = query.where(cm.conversations.c.assignee_membership_id.is_(None),
                 cm.conversations.c.last_live_sequence > 0)
         activity = func.coalesce(cm.conversations.c.last_activity_at, cm.conversations.c.created_at)
+        position = tuple_(activity, cm.conversations.c.id)
+        oldest_first = sort == "oldest"
         if cursor:
             stamp, identifier = decode_cursor(cursor, query_hash)
-            query = query.where(or_(activity < stamp, and_(activity == stamp, cm.conversations.c.id < identifier)))
-        query = query.order_by(activity.desc(), cm.conversations.c.id.desc()).limit(limit + 1)
+            boundary = tuple_(stamp, identifier)
+            query = query.where(position > boundary if oldest_first else position < boundary)
+        ordered = (activity.asc(), cm.conversations.c.id.asc()) if oldest_first else (
+            activity.desc(), cm.conversations.c.id.desc())
+        query = query.order_by(*ordered).limit(limit + 1)
         # A note may expire during the original cookie/session check. Refill once
         # using fresh SQL time; account SHARE locks retain redaction and catalog
         # state, and the source relation locks are already held by this transaction.
