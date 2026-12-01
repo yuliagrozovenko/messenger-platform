@@ -180,3 +180,28 @@
 .inbox-saved-views li span { color: #666b80; font-size: 13px; }
 .inbox-saved-views li button { max-width: 100%; overflow-wrap: anywhere; }
 .inbox-saved-views form label { margin: 0; }
+
+.inbox-notifications { margin-top: 12px; }
+.inbox-notification-toggle { display: inline-flex; gap: 8px; align-items: center; }
+.inbox-notification-badge { padding: 2px 6px; border-radius: 999px; background: #ede7ff; color: #44318c; }
+.inbox-notification-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.inbox-notification-panel { margin-top: 10px; padding: 16px 18px; }
+.inbox-notification-panel h3 { margin: 0; }
+.inbox-notification-panel ul { margin: 8px 0 0; padding: 0; list-style: none; }
+.inbox-notification-panel li {
+  border-top: 1px solid #e6e7ef;
+  padding: 10px 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.inbox-notification-panel li p { margin: 0 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.inbox-notification-panel time { color: #666b80; font-size: 12px; }

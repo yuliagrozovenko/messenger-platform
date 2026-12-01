@@ -6,6 +6,7 @@ import InboxTools from './InboxTools';
 import InboxNotes from './InboxNotes';
 import InboxLabels from './InboxLabels';
 import InboxFavorites from './InboxFavorites';
+import InboxNotifications from './InboxNotifications';
 import InboxReplyInsert from './InboxReplyInsert';
 import InboxSavedViews, { type ViewFilters } from './InboxSavedViews';
 import { type Label, formatter, timezone, uuid, integer, record, label, text as boundedText, date as utcDate, Unconfirmed, plain } from './inboxPrivate';
@@ -315,7 +316,7 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
   }, [selected, messages, Boolean(detail?.attention), blocked]);
   async function markMention(id: string, background=false) {
     if (!uuid(id) || mentionFlights.current.has(id) || blockedRef.current) return; mentionFlights.current.add(id);
-    const scope = capture(); try { const value = await api(`/v1/inbox-mentions/${id}/seen`, scope, { method: 'POST', ...(background?{headers:{'X-MP-Background':'1'}}:{}), body: '{}' }); if (value.id !== id || !utcDate(value.seen_at)) throw new Unconfirmed(); if (current(scope)) setFocusMention(''); }
+    const scope = capture(); try { const value = await api(`/v1/inbox-mentions/${id}/seen`, scope, { method: 'POST', ...(background?{headers:{'X-MP-Background':'1'}}:{}), body: '{}' }); if (value.id !== id || !utcDate(value.seen_at)) throw new Unconfirmed(); if (current(scope)) { setFocusMention(''); hub.request(['mentions'], 'metadata', 0); } }
     catch (cause) { if (current(scope) && !(cause instanceof ContextChanged)) setError((cause as Error).message); }
     finally { if (current(scope)) mentionFlights.current.delete(id); }
   }
@@ -397,6 +398,8 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
       <button className="secondary" type="button" disabled={!account || blocked} aria-expanded={favoritesOpen}
         onClick={() => setFavoritesOpen(value => !value)}>{t('Избранное', 'Favorites')}</button>
     </div>
+    {account && !blocked && <InboxNotifications lang={lang} account={account} request={privateRequest}
+      formatDate={date} onOpen={openPrivateThread} navigationDisabled={busy || Boolean(retry)} />}
     {favoritesOpen && account && !blocked && <InboxFavorites account={account} lang={lang}
       selected={detail?.id ?? ''} request={privateRequest} onOpen={openPrivateThread}
       navigationDisabled={busy || Boolean(retry)} />}

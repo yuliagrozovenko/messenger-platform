@@ -142,3 +142,29 @@ test('automatic visible panel and mention acknowledgements keep CSRF while leavi
   await notePanel(page).getByLabel('Текст внутренней заметки',{exact:true}).fill('Explicit interactive note');await notePanel(page).getByRole('button',{name:'Добавить заметку',exact:true}).click();await expect(notePanel(page).locator('.inbox-note-list')).toContainText('Explicit interactive note');expect(state.requests.find(request=>request.method==='POST'&&request.path===`/v1/conversations/${THREAD}/notes`)?.headers['x-mp-background']).toBeUndefined();
   state.deny='/v1/conversations';state.denialStatus=401;await page.clock.fastForward(30_100);await expect(page.getByRole('region',{name:'Общий inbox',exact:true})).toHaveCount(0);
 });
+
+test('Inbox notifications refresh while collapsed and acknowledge a mention only after the note is visible', async ({page}) => {
+  await installFeed(page, true);
+  const {state, seedNote} = await collaborationBackend(page);
+  await openInbox(page, false);
+  const toggle = page.getByRole('button', {name:'Уведомления', exact:true});
+  await toggle.click();
+  const notifications = page.getByRole('region', {name:'Уведомления', exact:true});
+  await expect(notifications).toContainText('Новых упоминаний нет.');
+  await toggle.click();
+
+  const item = seedNote(note('Уведомление из внутренней заметки'));
+  item.mentions = [{membership_id:MEMBER, user_id:USER}];
+  await emit(page, ['mentions']);
+  await expect(toggle).toContainText('1');
+  expect(state.requests.some(request => request.path === '/v1/inbox-mentions'
+    && request.headers['x-mp-background'] === '1')).toBe(true);
+  await toggle.click();
+  await expect(notifications).toContainText('Уведомление из внутренней заметки');
+  expect(state.seenMentions.size).toBe(0);
+  await notifications.getByRole('button', {name:'Открыть заметку', exact:true}).click();
+  await notePanel(page).scrollIntoViewIfNeeded();
+  await expect(notePanel(page)).toContainText('Уведомление из внутренней заметки');
+  await expect.poll(() => state.seenMentions.size).toBe(1);
+  await expect(toggle).toHaveText('Уведомления');
+});
