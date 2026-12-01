@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WhatsApp · Проверка подключения</title><link rel="stylesheet" href="/style.css"></head>
+<body><main><p class="eyebrow">Локальный прототип · Этап A</p><h1>Проверка подключения WhatsApp</h1>
+<p>Подключите принадлежащий вам тестовый аккаунт. QR появится только после ответа WhatsApp. Отправка сообщений здесь отключена.</p>
+<form id="unlock"><label for="token">Ключ доступа из локального файла, указанного при запуске</label><input type="password" id="token" autocomplete="off" required><button>Открыть защищённый экран</button></form>
+<section id="screen" hidden><p id="status" role="status">Ожидание</p><p id="expiry"></p><label><input type="checkbox" id="consent"> Разрешаю подключение моего тестового аккаунта WhatsApp.</label><div class="actions"><button id="start">Получить QR от WhatsApp</button><button id="cancel">Отменить и закрыть подключение</button></div><img id="qr" hidden alt="QR подключения WhatsApp"><p>Проверка длится до двух минут. После окончания браузер закрывается. Постоянное подключение и переписка ещё не реализованы.</p></section>
+<p id="error" role="alert"></p></main><script src="/app.js"></script></body></html>

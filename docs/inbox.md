@@ -1,0 +1,99 @@
+# Первый durable inbox — локальный текстовый срез
+
+Диалог хранится в PostgreSQL и определяется `(tenant, account, destination.kind,
+destination.id)`. ID пользователя и чата остаются строками и имеют разные namespaces.
+Connection generation не входит в ключ: reconnect не создаёт другую историю.
+Наблюдаемый provider chat ID остаётся отдельным evidence, не alias и не основание
+для автоматического слияния. User destination получает reference contact без
+придуманного имени/телефона; authenticated synthetic incoming повышает evidence.
+Chat destination не выдаётся за человека. Реальные каналы остаются выключенными.
+
+Все публичные отправки, simulator ingress и MAX mock raw projector используют
+один linker. Новое сообщение получает последовательность диалога в той же
+транзакции, что message/outbox/usage или receipt/event/webhook intent. Replay,
+duplicate receipt и смена delivery status не занимают новую позицию. Provider time
+сохраняется отдельно; порядок и activity задаёт база. History import получает
+явную маркировку и позицию, но не меняет live preview/activity и не создаёт callback,
+списание или назначение. History-only threads исключены из unassigned live queue.
+
+## API и полномочия
+
+| Маршрут | Результат |
+|---|---|
+| `GET /v1/conversations?account_id=&queue=unassigned\|mine\|all&status=&cursor=` | До 100 scoped summaries; opaque keyset cursor по activity + UUID |
+| `GET /v1/conversations/{id}` | Identity, mode/status/assignment/control_version, разрешённые действия, последний live message и минимальный contact |
+| `GET /v1/conversations/{id}/messages?before_sequence=&limit=` | Обратная pagination по уникальной sequence, до 100 сообщений |
+| `GET /v1/contacts/{id}` | Только reference identity доступного account |
+| `GET /v1/accounts/{id}/inbox-assignees` | Cookie manager: максимум 200 eligible memberships, `has_more`; без email/identity-role чтения |
+| `POST /v1/conversations/{id}/messages` | Cookie reply `{text,expected_control_version}` + `Idempotency-Key`; destination берётся из thread; 202 после commit |
+| `POST .../claim`, `/release`, `/assign`, `/takeover`, `/resume-automation` | Cookie + CSRF, `expected_control_version`, `Idempotency-Key`; durable CAS/replay |
+| `PATCH .../status` | Те же fences; `status=open\|resolved` |
+
+Read routes совместимы с существующим scoped `messages:read` key. Key не управляет
+assignment/mode/status и не использует cookie reply route; integration отправляет
+через `/v1/messages`. Developer и billing_viewer не получают transcript из-за
+прав на keys/billing. Assignment не расширяет account scope. Operator видит чужой
+assigned thread внутри своего account read-only; self claim/release и manual takeover
+требуют допустимого текущего назначения. Owner/admin/supervisor могут явно назначить
+eligible member. Отзыв scope/role/member проверяется повторно после lock waits.
+
+Каждый control intent фиксирует append-only `conversation_changes` и audit.
+Одновременный claim одной версии даёт один commit и один `409 ownership_conflict`.
+Повтор того же intent после потери ответа возвращает сохранённый snapshot; иной
+payload/actor с тем же ключом даёт `idempotency_conflict`. Snapshot показывает
+принятое действие, текущий state читается отдельно. Session ID — evidence;
+повтор из новой действующей cookie session той же membership разрешён. Idle/presence
+не отнимает assignment автоматически.
+
+## Reply и ручной режим
+
+Legacy cookie send в shared/unassigned thread сохраняется для owner/admin/supervisor
+без неявного claim; operator сначала явно берёт thread. В assigned/manual thread
+любой cookie sender должен быть текущим assignee. Override осуществляется отдельной
+audited assignment, а не другим маршрутом отправки. Новый cookie command сохраняет
+membership/control snapshot. Stale version или смена назначения до dispatch дают
+безопасный failure до внешнего эффекта и освобождают reservation.
+
+Takeover меняет только выбранную conversation. Новый integration send получает
+`409 automation_paused` до reserve/outbox; прежний idempotent replay остаётся
+replay. Worker повторно проверяет mode/ownership до simulator effect и до MAX
+prepared→started commit. Queued/prepared blocked work завершается failed с release.
+После started возможен внешний эффект: takeover не объявляет его canceled,
+validated result сохраняется, outcome_unknown и reserve/owner fences C не обходятся.
+Другая conversation продолжает automation. Resume требует отдельного intent.
+
+Resolved thread не принимает новую отправку до явного reopen. Incoming сохраняется
+в истории и обновляет live activity, но **в этом срезе не переоткрывает** resolved
+thread автоматически. Assignment и mode сохраняются. Claim/release не включает
+automation обратно; unassigned/manual требует явного claim/resume.
+
+Account mutex сериализует writers одного account. Conversation/contact locks берутся
+до dispatch outbox/message/IAM/quota. MAX route authentication дополнительно держит
+immutable route/connection scope под тем же account mutex. HTTP провайдера остаётся
+вне SQL. Этот порядок не доказывает целевой throughput 1000 accounts.
+
+## Console и локальная проверка
+
+Отдельный Inbox доступен cookie owner/admin/supervisor/operator; synthetic message
+lab сохранён. UI выбирает server conversation UUID и показывает direction/origin,
+source, factual synthetic, typed destination и подтверждённый send status.
+Provider_accepted не означает delivered/read. Обновление — bounded polling каждые
+5 секунд; realtime/presence не заявляются. Открытие thread не отправляет provider read
+receipt. Context/session/account change и 401/403/404 очищают старый transcript,
+draft/retry; поздний ответ прежнего контекста не возвращает их. Потерянный response
+повторяется с прежними text/version/key; 409 требует нового явного действия.
+
+Migration0018 выполняется с остановленными owned writers. Она блокирует messages
+на время deterministic backfill `(created_at,id)` и NOT NULL/FK validation. Это
+локальный контролируемый переход, без обещания online rolling migration. Старые
+hash/version/operation/provider IDs, outbox/usage и evidence остаются прежними.
+Legacy actor/control/provider evidence не выдумывается. Новые tables FORCE RLS;
+identity role их не читает, runtime journal может только SELECT/INSERT.
+
+Этот документ сохраняет первый текстовый срез0018/0019. Notes, labels/mentions,
+saved replies, search и unread/needs-reply добавлены в
+[collaboration0025](inbox-collaboration.md). Attachments, presence/typing, SSE/WS
+и provider policy/media остаются следующими результатами D.
+Первый inbox не закрывает этап D или весь owner brief. Команды и результаты
+проверок публикуются в [verification](verification.md); исходный scope и gates —
+в [плане среза](inbox-first-vertical-plan.md).

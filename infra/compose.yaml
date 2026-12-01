@@ -1,0 +1,99 @@
+name: messenger-platform-dev
+services:
+  postgres:
+    image: postgres:18.6
+    command: [postgres, -c, log_statement=none, -c, log_min_error_statement=panic, -c, log_error_verbosity=terse, -c, log_parameter_max_length=0, -c, log_parameter_max_length_on_error=0]
+    environment:
+      POSTGRES_DB: messenger_platform
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Generate a local password first}
+      RUNTIME_PASSWORD: ${RUNTIME_PASSWORD:?Generate a local runtime password first}
+      IDENTITY_PASSWORD: ${IDENTITY_PASSWORD:?Generate a local identity password first}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./init-role.sh:/docker-entrypoint-initdb.d/10-runtime.sh:ro
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres -d messenger_platform"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  migrate:
+    build: {context: .., dockerfile: infra/Dockerfile.python, target: api}
+    command: [python, -m, messenger_platform_api.migrate]
+    environment:
+      DATABASE_ADMIN_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD}@postgres/messenger_platform
+    depends_on: {postgres: {condition: service_healthy}}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  api:
+    build: {context: .., dockerfile: infra/Dockerfile.python, target: api}
+    environment: &runtime
+      DATABASE_URL: postgresql+asyncpg://messenger_runtime:${RUNTIME_PASSWORD}@postgres/messenger_platform
+      APP_ENV: development
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?Generate a dev encryption key first}
+      IDENTITY_DATABASE_URL: postgresql+asyncpg://messenger_identity:${IDENTITY_PASSWORD}@postgres/messenger_platform
+      DEVELOPMENT_MAIL_DIR: /mail
+      IDENTITY_MAIL_TRANSPORT: local
+      ALLOW_SMTP_IDENTITY_EMAIL: "0"
+    volumes: ["../work/compose-mail:/mail"]
+    depends_on: {migrate: {condition: service_completed_successfully}}
+    ports: ["127.0.0.1:8000:8000"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  jobs:
+    profiles: [worker]
+    build: {context: .., dockerfile: infra/Dockerfile.python, target: jobs}
+    environment:
+      <<: *runtime
+      IDENTITY_DATABASE_URL: ""
+      WORKER_TENANT_IDS: ${WORKER_TENANT_IDS:-}
+    depends_on: {migrate: {condition: service_completed_successfully}}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  identitymail:
+    profiles: [worker]
+    build: {context: .., dockerfile: infra/Dockerfile.python, target: jobs}
+    command: [python, -m, messenger_platform_jobs.identity_mail_worker]
+    environment:
+      IDENTITY_DATABASE_URL: postgresql+asyncpg://messenger_identity:${IDENTITY_PASSWORD}@postgres/messenger_platform
+      APP_ENV: development
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?Generate a dev encryption key first}
+      DEVELOPMENT_MAIL_DIR: /mail
+      IDENTITY_MAIL_TRANSPORT: local
+      ALLOW_SMTP_IDENTITY_EMAIL: "0"
+    volumes: ["../work/compose-mail:/mail"]
+    depends_on: {migrate: {condition: service_completed_successfully}}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  invitationmail:
+    profiles: [worker]
+    build: {context: .., dockerfile: infra/Dockerfile.python, target: jobs}
+    command: [python, -m, messenger_platform_jobs.invitation_mail_worker]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://messenger_runtime:${RUNTIME_PASSWORD}@postgres/messenger_platform
+      APP_ENV: development
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?Generate a dev encryption key first}
+      DEVELOPMENT_MAIL_DIR: /mail
+      IDENTITY_MAIL_TRANSPORT: local
+      ALLOW_SMTP_IDENTITY_EMAIL: "0"
+      WORKER_TENANT_IDS: ${WORKER_TENANT_IDS:-}
+      WORKER_GROUP: local
+      DEPLOYMENT_REGION: local
+    volumes: ["../work/compose-mail:/mail"]
+    depends_on: {migrate: {condition: service_completed_successfully}}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  console:
+    build: {context: .., dockerfile: infra/Dockerfile.console}
+    depends_on: [api]
+    ports: ["127.0.0.1:5173:8080"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+volumes:
+  pgdata:

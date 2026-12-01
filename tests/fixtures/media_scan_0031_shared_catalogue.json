@@ -1,0 +1,590 @@
+{
+  "role_flags": [
+    {
+      "rolname": "messenger_runtime",
+      "rolcanlogin": true,
+      "rolsuper": false,
+      "rolcreatedb": false,
+      "rolcreaterole": false,
+      "rolinherit": false,
+      "rolreplication": false,
+      "rolbypassrls": false,
+      "rolconnlimit": -1,
+      "has_valid_until": false
+    },
+    {
+      "rolname": "messenger_identity",
+      "rolcanlogin": true,
+      "rolsuper": false,
+      "rolcreatedb": false,
+      "rolcreaterole": false,
+      "rolinherit": false,
+      "rolreplication": false,
+      "rolbypassrls": false,
+      "rolconnlimit": -1,
+      "has_valid_until": false
+    },
+    {
+      "rolname": "messenger_billing_fake",
+      "rolcanlogin": true,
+      "rolsuper": false,
+      "rolcreatedb": false,
+      "rolcreaterole": false,
+      "rolinherit": false,
+      "rolreplication": false,
+      "rolbypassrls": false,
+      "rolconnlimit": -1,
+      "has_valid_until": false
+    },
+    {
+      "rolname": "messenger_billing_ingress",
+      "rolcanlogin": true,
+      "rolsuper": false,
+      "rolcreatedb": false,
+      "rolcreaterole": false,
+      "rolinherit": false,
+      "rolreplication": false,
+      "rolbypassrls": false,
+      "rolconnlimit": -1,
+      "has_valid_until": false
+    },
+    {
+      "rolname": "messenger_inbox_maintenance",
+      "rolcanlogin": true,
+      "rolsuper": false,
+      "rolcreatedb": false,
+      "rolcreaterole": false,
+      "rolinherit": false,
+      "rolreplication": false,
+      "rolbypassrls": false,
+      "rolconnlimit": -1,
+      "has_valid_until": false
+    },
+    {
+      "rolname": "messenger_inbox_realtime_maintenance",
+      "rolcanlogin": true,
+      "rolsuper": false,
+      "rolcreatedb": false,
+      "rolcreaterole": false,
+      "rolinherit": false,
+      "rolreplication": false,
+      "rolbypassrls": false,
+      "rolconnlimit": -1,
+      "has_valid_until": false
+    },
+    {
+      "rolname": "messenger_media_maintenance",
+      "rolcanlogin": false,
+      "rolsuper": false,
+      "rolcreatedb": false,
+      "rolcreaterole": false,
+      "rolinherit": false,
+      "rolreplication": false,
+      "rolbypassrls": false,
+      "rolconnlimit": -1,
+      "has_valid_until": false
+    },
+    {
+      "rolname": "messenger_media_scanner",
+      "rolcanlogin": false,
+      "rolsuper": false,
+      "rolcreatedb": false,
+      "rolcreaterole": false,
+      "rolinherit": false,
+      "rolreplication": false,
+      "rolbypassrls": false,
+      "rolconnlimit": -1,
+      "has_valid_until": false
+    },
+    {
+      "rolname": "messenger_media_storage_owner",
+      "rolcanlogin": false,
+      "rolsuper": false,
+      "rolcreatedb": false,
+      "rolcreaterole": false,
+      "rolinherit": false,
+      "rolreplication": false,
+      "rolbypassrls": false,
+      "rolconnlimit": -1,
+      "has_valid_until": false
+    },
+    {
+      "rolname": "messenger_media_supervisor",
+      "rolcanlogin": false,
+      "rolsuper": false,
+      "rolcreatedb": false,
+      "rolcreaterole": false,
+      "rolinherit": false,
+      "rolreplication": false,
+      "rolbypassrls": false,
+      "rolconnlimit": -1,
+      "has_valid_until": false
+    }
+  ],
+  "membership_edges": [],
+  "role_setting_counts": [
+    {
+      "role": null,
+      "all_roles": true,
+      "database_name": "isolated_clone",
+      "all_databases": false,
+      "setting_rows": 1,
+      "setting_count": 2
+    }
+  ],
+  "database_scope": {
+    "database": {
+      "database_name": "isolated_clone",
+      "database_oid": 42,
+      "owner": "postgres",
+      "datallowconn": true,
+      "datconnlimit": -1
+    },
+    "acls": [
+      {
+        "grantee": "postgres",
+        "grantor": "postgres",
+        "privilege_type": "CONNECT",
+        "is_grantable": false
+      },
+      {
+        "grantee": "postgres",
+        "grantor": "postgres",
+        "privilege_type": "CREATE",
+        "is_grantable": false
+      },
+      {
+        "grantee": "postgres",
+        "grantor": "postgres",
+        "privilege_type": "TEMPORARY",
+        "is_grantable": false
+      },
+      {
+        "grantee": "PUBLIC",
+        "grantor": "postgres",
+        "privilege_type": "CONNECT",
+        "is_grantable": false
+      },
+      {
+        "grantee": "PUBLIC",
+        "grantor": "postgres",
+        "privilege_type": "TEMPORARY",
+        "is_grantable": false
+      }
+    ],
+    "privileges": [
+      {
+        "role": "messenger_runtime",
+        "privilege": "CONNECT",
+        "allowed": true
+      },
+      {
+        "role": "messenger_runtime",
+        "privilege": "CREATE",
+        "allowed": false
+      },
+      {
+        "role": "messenger_runtime",
+        "privilege": "TEMP",
+        "allowed": true
+      },
+      {
+        "role": "messenger_identity",
+        "privilege": "CONNECT",
+        "allowed": true
+      },
+      {
+        "role": "messenger_identity",
+        "privilege": "CREATE",
+        "allowed": false
+      },
+      {
+        "role": "messenger_identity",
+        "privilege": "TEMP",
+        "allowed": true
+      },
+      {
+        "role": "messenger_billing_fake",
+        "privilege": "CONNECT",
+        "allowed": true
+      },
+      {
+        "role": "messenger_billing_fake",
+        "privilege": "CREATE",
+        "allowed": false
+      },
+      {
+        "role": "messenger_billing_fake",
+        "privilege": "TEMP",
+        "allowed": true
+      },
+      {
+        "role": "messenger_billing_ingress",
+        "privilege": "CONNECT",
+        "allowed": true
+      },
+      {
+        "role": "messenger_billing_ingress",
+        "privilege": "CREATE",
+        "allowed": false
+      },
+      {
+        "role": "messenger_billing_ingress",
+        "privilege": "TEMP",
+        "allowed": true
+      },
+      {
+        "role": "messenger_inbox_maintenance",
+        "privilege": "CONNECT",
+        "allowed": true
+      },
+      {
+        "role": "messenger_inbox_maintenance",
+        "privilege": "CREATE",
+        "allowed": false
+      },
+      {
+        "role": "messenger_inbox_maintenance",
+        "privilege": "TEMP",
+        "allowed": true
+      },
+      {
+        "role": "messenger_inbox_realtime_maintenance",
+        "privilege": "CONNECT",
+        "allowed": true
+      },
+      {
+        "role": "messenger_inbox_realtime_maintenance",
+        "privilege": "CREATE",
+        "allowed": false
+      },
+      {
+        "role": "messenger_inbox_realtime_maintenance",
+        "privilege": "TEMP",
+        "allowed": true
+      },
+      {
+        "role": "messenger_media_maintenance",
+        "privilege": "CONNECT",
+        "allowed": true
+      },
+      {
+        "role": "messenger_media_maintenance",
+        "privilege": "CREATE",
+        "allowed": false
+      },
+      {
+        "role": "messenger_media_maintenance",
+        "privilege": "TEMP",
+        "allowed": true
+      },
+      {
+        "role": "messenger_media_scanner",
+        "privilege": "CONNECT",
+        "allowed": true
+      },
+      {
+        "role": "messenger_media_scanner",
+        "privilege": "CREATE",
+        "allowed": false
+      },
+      {
+        "role": "messenger_media_scanner",
+        "privilege": "TEMP",
+        "allowed": true
+      },
+      {
+        "role": "messenger_media_storage_owner",
+        "privilege": "CONNECT",
+        "allowed": true
+      },
+      {
+        "role": "messenger_media_storage_owner",
+        "privilege": "CREATE",
+        "allowed": false
+      },
+      {
+        "role": "messenger_media_storage_owner",
+        "privilege": "TEMP",
+        "allowed": true
+      },
+      {
+        "role": "messenger_media_supervisor",
+        "privilege": "CONNECT",
+        "allowed": true
+      },
+      {
+        "role": "messenger_media_supervisor",
+        "privilege": "CREATE",
+        "allowed": false
+      },
+      {
+        "role": "messenger_media_supervisor",
+        "privilege": "TEMP",
+        "allowed": true
+      }
+    ]
+  },
+  "global_ownership": [
+    {
+      "role": "messenger_media_storage_owner",
+      "database_oid": 42,
+      "database_name": "isolated_clone",
+      "shared_object": false,
+      "dependency_class": "pg_catalog.pg_proc",
+      "owned_objects": 90
+    }
+  ],
+  "system_functions": {
+    "acls": [],
+    "definers": [],
+    "schema_acls": [
+      {
+        "schema": "pg_catalog",
+        "owner": "postgres",
+        "grantee": "postgres",
+        "grantor": "postgres",
+        "privilege_type": "CREATE",
+        "is_grantable": false
+      },
+      {
+        "schema": "pg_catalog",
+        "owner": "postgres",
+        "grantee": "postgres",
+        "grantor": "postgres",
+        "privilege_type": "USAGE",
+        "is_grantable": false
+      },
+      {
+        "schema": "information_schema",
+        "owner": "postgres",
+        "grantee": "postgres",
+        "grantor": "postgres",
+        "privilege_type": "CREATE",
+        "is_grantable": false
+      },
+      {
+        "schema": "information_schema",
+        "owner": "postgres",
+        "grantee": "postgres",
+        "grantor": "postgres",
+        "privilege_type": "USAGE",
+        "is_grantable": false
+      },
+      {
+        "schema": "pg_toast",
+        "owner": "postgres",
+        "grantee": "postgres",
+        "grantor": "postgres",
+        "privilege_type": "CREATE",
+        "is_grantable": false
+      },
+      {
+        "schema": "pg_toast",
+        "owner": "postgres",
+        "grantee": "postgres",
+        "grantor": "postgres",
+        "privilege_type": "USAGE",
+        "is_grantable": false
+      },
+      {
+        "schema": "pg_catalog",
+        "owner": "postgres",
+        "grantee": "PUBLIC",
+        "grantor": "postgres",
+        "privilege_type": "USAGE",
+        "is_grantable": false
+      },
+      {
+        "schema": "information_schema",
+        "owner": "postgres",
+        "grantee": "PUBLIC",
+        "grantor": "postgres",
+        "privilege_type": "USAGE",
+        "is_grantable": false
+      }
+    ],
+    "schema_privileges": [
+      {
+        "role": "messenger_runtime",
+        "schema": "pg_catalog",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_runtime",
+        "schema": "information_schema",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_runtime",
+        "schema": "pg_toast",
+        "can_create": false,
+        "can_use": false
+      },
+      {
+        "role": "messenger_identity",
+        "schema": "pg_catalog",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_identity",
+        "schema": "information_schema",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_identity",
+        "schema": "pg_toast",
+        "can_create": false,
+        "can_use": false
+      },
+      {
+        "role": "messenger_billing_fake",
+        "schema": "pg_catalog",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_billing_fake",
+        "schema": "information_schema",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_billing_fake",
+        "schema": "pg_toast",
+        "can_create": false,
+        "can_use": false
+      },
+      {
+        "role": "messenger_billing_ingress",
+        "schema": "pg_catalog",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_billing_ingress",
+        "schema": "information_schema",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_billing_ingress",
+        "schema": "pg_toast",
+        "can_create": false,
+        "can_use": false
+      },
+      {
+        "role": "messenger_inbox_maintenance",
+        "schema": "pg_catalog",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_inbox_maintenance",
+        "schema": "information_schema",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_inbox_maintenance",
+        "schema": "pg_toast",
+        "can_create": false,
+        "can_use": false
+      },
+      {
+        "role": "messenger_inbox_realtime_maintenance",
+        "schema": "pg_catalog",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_inbox_realtime_maintenance",
+        "schema": "information_schema",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_inbox_realtime_maintenance",
+        "schema": "pg_toast",
+        "can_create": false,
+        "can_use": false
+      },
+      {
+        "role": "messenger_media_maintenance",
+        "schema": "pg_catalog",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_media_maintenance",
+        "schema": "information_schema",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_media_maintenance",
+        "schema": "pg_toast",
+        "can_create": false,
+        "can_use": false
+      },
+      {
+        "role": "messenger_media_scanner",
+        "schema": "pg_catalog",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_media_scanner",
+        "schema": "information_schema",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_media_scanner",
+        "schema": "pg_toast",
+        "can_create": false,
+        "can_use": false
+      },
+      {
+        "role": "messenger_media_storage_owner",
+        "schema": "pg_catalog",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_media_storage_owner",
+        "schema": "information_schema",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_media_storage_owner",
+        "schema": "pg_toast",
+        "can_create": false,
+        "can_use": false
+      },
+      {
+        "role": "messenger_media_supervisor",
+        "schema": "pg_catalog",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_media_supervisor",
+        "schema": "information_schema",
+        "can_create": false,
+        "can_use": true
+      },
+      {
+        "role": "messenger_media_supervisor",
+        "schema": "pg_toast",
+        "can_create": false,
+        "can_use": false
+      }
+    ]
+  }
+}

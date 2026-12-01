@@ -1,0 +1,36 @@
+import { test, expect } from '@playwright/test';
+import { ACCOUNT, OTHER, SECOND, TIME, WORKSPACE, collaborationBackend, conversation, label, message, openInbox } from './inbox-collaboration-fixture';
+
+for (const archived of [false, true]) {
+  test(`an operator can discover an off-page conversation using an ${archived ? 'archived' : 'active'} account catalog label`, async ({ page }) => {
+    const { state } = await collaborationBackend(page, 'operator'), catalogLabel = label();
+    catalogLabel.name = archived ? 'Archived off-page topic' : 'Off-page topic'; catalogLabel.allowed_actions = [];
+    catalogLabel.archived_at = archived ? TIME : null; state.labels = [catalogLabel]; state.thread.labels.items = [];
+    const hidden = conversation(ACCOUNT, OTHER); hidden.destination = { kind: 'user', id: 'off-page-customer' }; hidden.labels.items = [catalogLabel];
+    hidden.last_message = { ...message(1, 'Customer found by catalog label'), account_id: ACCOUNT, conversation_id: OTHER, destination: hidden.destination };
+    await page.route('**/v1/conversations?**', async route => {
+      const request = route.request(), url = new URL(request.url());
+      if (url.searchParams.get('label_id') !== catalogLabel.id) return route.fallback();
+      state.requests.push({ path: url.pathname, query: url.searchParams, method: request.method(), body: {}, headers: request.headers() });
+      return route.fulfill({ json: { items: [hidden], next_cursor: null } });
+    });
+    await openInbox(page, false); await expect(page.locator('.inbox-conversation')).not.toContainText('off-page-customer');
+    const filter = page.getByLabel('Фильтр по метке', { exact: true });
+    await expect(filter.locator('option', { hasText: catalogLabel.name })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Совместная работа', exact: true }).click();
+    await page.getByRole('region', { name: 'Совместная работа', exact: true }).getByRole('button', { name: 'Каталог меток', exact: true }).click();
+    const catalog = page.getByRole('region', { name: 'Каталог меток', exact: true });
+    if (archived) await catalog.getByRole('checkbox', { name: 'Показать архив', exact: true }).check();
+    const entry = catalog.locator('.inbox-catalog-items > article').filter({ hasText: catalogLabel.id });
+    await expect(entry).toContainText(catalogLabel.name); await expect(catalog.getByRole('button', { name: 'Редактировать запись', exact: true })).toHaveCount(0);
+    await entry.getByRole('button', { name: 'Фильтровать диалоги', exact: true }).click();
+    await expect(filter).toHaveValue(catalogLabel.id); await expect(filter.locator(`option[value="${catalogLabel.id}"]`)).toContainText(catalogLabel.name);
+    await expect(page.locator('.inbox-conversation')).toContainText('off-page-customer'); await expect(page.locator('.inbox-conversation')).toContainText('Customer found by catalog label');
+    const filtered = state.requests.filter(request => request.path === '/v1/conversations' && request.query.get('label_id') === catalogLabel.id);
+    expect(filtered.length).toBeGreaterThan(0); for (const request of filtered) { expect(request.query.get('account_id')).toBe(ACCOUNT); expect(request.query.get('queue')).toBe('all'); expect(request.query.has('status')).toBe(false); expect(request.query.has('unread')).toBe(false); expect(request.query.has('needs_reply')).toBe(false); expect(request.headers['x-workspace-id']).toBe(WORKSPACE); expect(request.headers.authorization).toBeUndefined(); expect(request.query.has('cursor')).toBe(false); }
+    expect(state.requests.filter(request => request.method !== 'GET' && /inbox-labels|saved-replies|\/notes|\/messages$/.test(request.path))).toHaveLength(0);
+    await page.getByLabel('Аккаунт inbox', { exact: true }).selectOption(SECOND);
+    await expect(filter).toHaveValue(''); await expect(filter.locator(`option[value="${catalogLabel.id}"]`)).toHaveCount(0);
+    await expect(page.locator('.inbox-conversation')).not.toContainText('off-page-customer');
+  });
+}

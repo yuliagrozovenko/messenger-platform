@@ -1,0 +1,97 @@
+{
+  "$defs": {
+    "Capability": {
+      "additionalProperties": false,
+      "properties": {
+        "support": {
+          "$ref": "#/$defs/CapabilitySupport"
+        },
+        "evidence": {
+          "title": "Evidence",
+          "type": "string"
+        },
+        "checked_on": {
+          "const": "2026-09-29",
+          "default": "2026-09-29",
+          "title": "Checked On",
+          "type": "string"
+        }
+      },
+      "required": [
+        "support",
+        "evidence"
+      ],
+      "title": "Capability",
+      "type": "object"
+    },
+    "CapabilitySupport": {
+      "enum": [
+        "supported",
+        "partial",
+        "unsupported",
+        "unverified"
+      ],
+      "title": "CapabilitySupport",
+      "type": "string"
+    },
+    "ConnectorType": {
+      "enum": [
+        "simulator",
+        "max_web",
+        "max_bot_api",
+        "max_open_client",
+        "whatsapp_web",
+        "whatsapp_cloud"
+      ],
+      "title": "ConnectorType",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "v1",
+      "default": "v1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "connector_type": {
+      "$ref": "#/$defs/ConnectorType"
+    },
+    "connector_version": {
+      "const": "0.1.0",
+      "default": "0.1.0",
+      "title": "Connector Version",
+      "type": "string"
+    },
+    "availability": {
+      "enum": [
+        "simulator_only",
+        "prototype",
+        "disabled",
+        "requires_access"
+      ],
+      "title": "Availability",
+      "type": "string"
+    },
+    "synthetic": {
+      "title": "Synthetic",
+      "type": "boolean"
+    },
+    "features": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Capability"
+      },
+      "title": "Features",
+      "type": "object"
+    }
+  },
+  "required": [
+    "connector_type",
+    "availability",
+    "synthetic",
+    "features"
+  ],
+  "title": "ConnectorCapabilities",
+  "type": "object"
+}

@@ -1,0 +1,54 @@
+# Внутренняя граница входящих событий
+
+`messenger_platform_api.connector_ingress:app` — отдельное ASGI-приложение.
+Его нельзя монтировать в публичный клиентский API или публиковать через frontend proxy.
+На этой поставке включён только simulator в APP_ENV=development/test; все MAX/WhatsApp ingress
+остаются disabled. Реальный provider webhook verification/routing ещё не реализован.
+
+Контроллер вызывает `issue_connector_credential(engine, settings, tenant_id=UUID,
+account_id=UUID, generation=int, actor_user_id=UUID|None)` через доверенную внутреннюю функцию.
+Она проверяет account/generation, сохраняет SHA-256 verifier и grant_proof, пишет audit.
+Секрет `ci_...` возвращается один раз; expiry 60–3600 секунд. Публичной mint route нет.
+Ключ авторизует только один tenant/account/generation. Клиентский `mp_...` не проходит внутреннюю
+аутентификацию, а `ci_...` не проходит аутентификацию публичного API.
+Внутренний HTTP body ограничен 64 KiB, включая streamed body. Ответы имеют no-store/nosniff.
+После ожидания account lock credential проверяется повторно: отзыв во время ожидания вступает в силу.
+
+Внутренний метод: `POST /internal/v1/provider-events`,
+`Authorization: Connector <credential>`. Тело не принимает tenant/account scope:
+они определяются исключительно проверенным credential. Смена generation/отзыв/expiry
+останавливают новые приёмы до записи receipt. Входящие события блокируются для deleting/deleted/suspended account.
+Текущий worker отправки не пользуется этим HTTP endpoint; unit/integration fixtures вызывают
+сервис или отдельное внутреннее ASGI-приложение.
+
+Поддержаны normalized `incoming_text` и `message_status`. Входящий текст сохраняется в messages
+с direction=inbound, status=received, actor_origin=external_contact; поля исходящей команды nullable.
+Dedup receipt: tenant + account + generation + connector_type + event_kind + provider_event_id.
+Тот же receipt с изменённым canonical payload возвращает 409 provider_event_conflict.
+Само входящее сообщение дедуплицируется по tenant + account + provider_chat_id + provider_message_id
+**в том числе после смены generation**. Другой текст под той же message identity карантинируется;
+автоматическое угадывание edit/delete не выполняется.
+
+Receipt, проекция messages, event_log и webhook delivery записываются одной transaction.
+HTTP 202 выдаётся после commit. При ошибке хранения — 503 без ACK; повтор безопасен.
+Статус quarantined означает, что receipt надёжно сохранён, но его нельзя безопасно применить.
+Ручной replay карантина пока не реализован; неизвестный mapping никогда не присваивается первому tenant/account.
+source=history_import сохраняет receipt+message без live event, webhook, outbox или usage.
+Incoming text тоже не резервирует исходящую квоту.
+
+Status receipt требует отдельное evidence. Сейчас разрешено только kind=simulator_fixture,
+и provider_status обязан совпадать с нормализованным status. Поля delivered/read через эту
+границу разрешены исключительно APP_ENV=test для проверки статусов, никогда обычным simulator send.
+Синтетическое происхождение сохраняется в evidence и domain event.
+Перед включением реального адаптера понадобятся фактическая проверка provider signature/receipt,
+подтверждённый account mapping, capability eligibility и отдельные реальные smoke tests.
+
+Evidence записывается независимо от того, изменяет ли оно текущее состояние.
+Read не регрессирует в delivered/provider_accepted/failed; delivered не регрессирует в accepted.
+Уже canceled/expired/failed не переписываются поздним receipt. Доказательство для outcome_unknown
+может завершить прежнюю операцию, разрешив её reservation ровно один раз, без новой send attempt.
+Неизвестный/неоднозначный provider message mapping, чужой command_id и неправильный тип evidence
+остаются в карантине. Composite FK и FORCE RLS действуют на credentials, receipts и delivery_evidence.
+
+Проверки: `python scripts/local.py test tests/test_provider_inbox.py -q`.
+Они используют отдельную PostgreSQL test DB и runtime role, не SQLite и не настоящий мессенджер.

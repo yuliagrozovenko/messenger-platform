@@ -1,0 +1,118 @@
+{
+  "$defs": {
+    "MessageStatus": {
+      "enum": [
+        "accepted",
+        "queued",
+        "sending",
+        "provider_accepted",
+        "delivered",
+        "read",
+        "failed",
+        "canceled",
+        "outcome_unknown",
+        "expired"
+      ],
+      "title": "MessageStatus",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "v1",
+      "default": "v1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "event_type": {
+      "const": "message.status_changed",
+      "default": "message.status_changed",
+      "title": "Event Type",
+      "type": "string"
+    },
+    "event_id": {
+      "format": "uuid",
+      "title": "Event Id",
+      "type": "string"
+    },
+    "command_id": {
+      "format": "uuid",
+      "title": "Command Id",
+      "type": "string"
+    },
+    "tenant_id": {
+      "format": "uuid",
+      "title": "Tenant Id",
+      "type": "string"
+    },
+    "account_id": {
+      "format": "uuid",
+      "title": "Account Id",
+      "type": "string"
+    },
+    "connection_generation": {
+      "minimum": 1,
+      "title": "Connection Generation",
+      "type": "integer"
+    },
+    "provider_chat_id": {
+      "maxLength": 512,
+      "minLength": 1,
+      "title": "Provider Chat Id",
+      "type": "string"
+    },
+    "provider_message_id": {
+      "anyOf": [
+        {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Provider Message Id"
+    },
+    "status": {
+      "$ref": "#/$defs/MessageStatus"
+    },
+    "error_code": {
+      "anyOf": [
+        {
+          "pattern": "^[a-z_]{1,64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Error Code"
+    },
+    "occurred_at": {
+      "format": "date-time",
+      "title": "Occurred At",
+      "type": "string"
+    },
+    "synthetic": {
+      "title": "Synthetic",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "event_id",
+    "command_id",
+    "tenant_id",
+    "account_id",
+    "connection_generation",
+    "provider_chat_id",
+    "status",
+    "occurred_at",
+    "synthetic"
+  ],
+  "title": "MessageEvent",
+  "type": "object"
+}

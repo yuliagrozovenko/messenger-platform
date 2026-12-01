@@ -1,0 +1,364 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { InboxRefreshContext, InboxRefreshHub, useInboxRefresh } from './inboxRefresh';
+import { useInboxRealtime } from './inboxRealtime';
+import InboxPresence, { useInboxPresence } from './InboxPresence';
+import InboxTools from './InboxTools';
+import InboxNotes from './InboxNotes';
+import InboxLabels from './InboxLabels';
+import InboxReplyInsert from './InboxReplyInsert';
+import { type Label, formatter, timezone, uuid, integer, record, label, text as boundedText, date as utcDate, Unconfirmed, plain } from './inboxPrivate';
+import './Inbox.css';
+
+type Destination = { kind: 'chat' | 'user'; id: string };
+type Message = {
+  message_id?: string; id?: string; conversation_sequence: number; status: string;
+  destination: Destination; direction: string; actor_origin: string; source: string;
+  synthetic: boolean; content?: { text?: string }; text?: string; created_at?: string;
+  observed_provider_chat_id?: string | null; provider_timestamp?: string | null;
+};
+type Conversation = {
+  id: string; account_id: string; destination: Destination; status: 'open' | 'resolved';
+  control_mode: 'shared' | 'manual'; control_version: number;
+  assignee_membership_id: string | null; last_activity_at: string | null;
+  history_only: boolean; synthetic: boolean; allowed_actions: string[];
+  last_message?: Message | null;
+  attention?: { last_inbound_live_sequence: number; last_answered_inbound_sequence: number; seen_inbound_sequence: number; unread: boolean; needs_reply: boolean };
+  labels?: { labels_version: number; items: Label[] };
+  contact?: { id: string; provider_user_id: string; identity_evidence: string } | null;
+};
+type Account = { id: string; name?: string; display_name?: string; connector_type?: string };
+type Assignee = { membership_id: string; user_id?: string; email?: string; role?: string };
+type Scope = { context: number; thread: number | null };
+type Submission = { id: string; path: string; method: string; body: unknown; kind: 'reply' | 'control' };
+type Props = {
+  lang: 'ru' | 'en'; workspace: string; account: string; csrf: string; sessionId: string;
+  role?: string; locale?: string; userTimezone?: string;
+  accounts: Account[]; onAccountChange: (id: string) => void; onSessionInvalid: () => void;
+};
+class ContextChanged extends Error {}
+class RequestFailure extends Error {
+  constructor(readonly status: number, readonly code: string, readonly data?: unknown) { super(`${status || '—'} · ${code}`); }
+}
+function attention(value: unknown) {
+  if (!record(value) || !integer(value.last_inbound_live_sequence) || !integer(value.last_answered_inbound_sequence) || !integer(value.seen_inbound_sequence) || value.last_answered_inbound_sequence > value.last_inbound_live_sequence || value.seen_inbound_sequence > value.last_inbound_live_sequence || typeof value.unread !== 'boolean' || typeof value.needs_reply !== 'boolean' || value.unread !== (value.last_inbound_live_sequence > value.seen_inbound_sequence) || value.needs_reply !== (value.last_inbound_live_sequence > value.last_answered_inbound_sequence)) throw new Unconfirmed();
+  return value as unknown as NonNullable<Conversation['attention']>;
+}
+function conversationView(value: unknown, account: string): Conversation {
+  if (!record(value) || !uuid(value.id) || value.account_id !== account || !record(value.destination) || !['chat', 'user'].includes(String(value.destination.kind)) || typeof value.destination.id !== 'string' || !['open', 'resolved'].includes(String(value.status)) || !['shared', 'manual'].includes(String(value.control_mode)) || !integer(value.control_version, 1) || !Array.isArray(value.allowed_actions) || value.allowed_actions.length > 20 || !value.allowed_actions.every(item => typeof item === 'string') || (value.assignee_membership_id !== null && !uuid(value.assignee_membership_id))) throw new Unconfirmed();
+  if (value.attention !== undefined) value.attention = attention(value.attention);
+  if (typeof value.synthetic !== 'boolean' || typeof value.history_only !== 'boolean' || (value.last_activity_at !== null && !utcDate(value.last_activity_at))) throw new Unconfirmed();
+  if (value.last_message !== undefined && value.last_message !== null) value.last_message = messageView(value.last_message);
+  if (value.contact !== undefined && value.contact !== null && (!record(value.contact) || !uuid(value.contact.id) || !boundedText(value.contact.provider_user_id, 512) || !boundedText(value.contact.identity_evidence, 256))) throw new Unconfirmed();
+  if (value.labels !== undefined) { if (!record(value.labels) || !integer(value.labels.labels_version, 1) || !Array.isArray(value.labels.items) || value.labels.items.length > 20) throw new Unconfirmed(); value.labels.items = value.labels.items.map(item => label(item, account)); }
+  return value as unknown as Conversation;
+}
+function messageDestination(value: unknown): Destination {
+  if (!record(value)) throw new Unconfirmed();
+  if ('chat_id' in value) {
+    if (Object.keys(value).length !== 1 || !boundedText(value.chat_id, 512) || !value.chat_id.length) throw new Unconfirmed();
+    return { kind: 'chat', id: value.chat_id };
+  }
+  if (!['user', 'chat'].includes(String(value.kind)) || !boundedText(value.id, 512) || !value.id.length) throw new Unconfirmed();
+  return { kind: value.kind as Destination['kind'], id: value.id };
+}
+function messageView(value: unknown): Message {
+  if (!record(value)) throw new Unconfirmed(); const destination = messageDestination(value.destination);
+  if (!uuid(value.message_id ?? value.id) || !integer(value.conversation_sequence, 1) || !boundedText(value.status, 48) || !['inbound', 'outbound'].includes(String(value.direction)) || !boundedText(value.actor_origin, 64) || !boundedText(value.source, 64) || typeof value.synthetic !== 'boolean' || (value.created_at !== undefined && value.created_at !== null && !utcDate(value.created_at)) || (value.provider_timestamp !== undefined && value.provider_timestamp !== null && !utcDate(value.provider_timestamp)) || (value.observed_provider_chat_id !== undefined && value.observed_provider_chat_id !== null && !boundedText(value.observed_provider_chat_id, 512))) throw new Unconfirmed();
+  if (value.content !== undefined && (!record(value.content) || (value.content.text !== null && value.content.text !== undefined && !boundedText(value.content.text, 4000)))) throw new Unconfirmed();
+  if (value.text !== undefined && value.text !== null && !boundedText(value.text, 4000)) throw new Unconfirmed(); return { ...value, destination } as unknown as Message;
+}
+
+export default function Inbox(props: Props) {
+  const hub = useMemo(() => new InboxRefreshHub(), [props.workspace, props.account, props.csrf, props.sessionId]);
+  useLayoutEffect(() => { hub.start(); return () => hub.stop(); }, [hub]);
+  return <InboxRefreshContext.Provider value={hub}><InboxContent {...props} hub={hub}/></InboxRefreshContext.Provider>;
+}
+function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale, userTimezone, accounts, onAccountChange, onSessionInvalid, hub }: Props & { hub: InboxRefreshHub }) {
+  const t = (ru: string, en: string) => lang === 'ru' ? ru : en;
+  const [queue, setQueue] = useState('unassigned');
+  const [status, setStatus] = useState('open');
+  const [rows, setRows] = useState<Conversation[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [selected, setSelected] = useState('');
+  const [detail, setDetail] = useState<Conversation | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [before, setBefore] = useState<number | null>(null);
+  const [assignees, setAssignees] = useState<Assignee[]>([]);
+  const [assignee, setAssignee] = useState('');
+  const [draft, setDraft] = useState('');
+  const [retry, setRetry] = useState<Submission | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [blocked, setBlocked] = useState(false);
+  const [unread, setUnread] = useState(false), [needsReply, setNeedsReply] = useState(false), [labelId, setLabelId] = useState('');
+  const [catalogFilterLabel, setCatalogFilterLabel] = useState<Label | null>(null);
+  const [toolsOpen, setToolsOpen] = useState(false), [toolsTab, setToolsTab] = useState<'search' | 'labels' | 'replies'>('search');
+  const [toolsActivated, setToolsActivated] = useState(false), [notesActivated, setNotesActivated] = useState(false), [labelsActivated, setLabelsActivated] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false), [labelsOpen, setLabelsOpen] = useState(false), [focusNote, setFocusNote] = useState(''), [focusMention, setFocusMention] = useState(''), [snippet, setSnippet] = useState<string | null>(null);
+  const [focusMessage, setFocusMessage] = useState('');
+  const epoch = useRef(0);
+  const threadEpoch = useRef(0);
+  const listVersion = useRef(0);
+  const detailVersion = useRef(0);
+  const operationVersion = useRef(0);
+  const controllers = useRef(new Set<AbortController>());
+  const busyRef = useRef(false);
+  const blockedRef = useRef(false);
+  const mounted = useRef(true);
+  const draftRef = useRef('');
+  const retryRef = useRef<Submission | null>(null);
+  const timelineRef = useRef<Message[]>([]);
+  const beforeRef = useRef<number | null>(null);
+  const timelineElement = useRef<HTMLDivElement>(null), seenFlight = useRef(false), seenBound = useRef(0);
+  const mentionFlights = useRef(new Set<string>());
+  const listFlight = useRef<{scope: Scope; promise: Promise<void>} | null>(null), threadFlight = useRef<{scope: Scope; promise: Promise<void>} | null>(null);
+  const zone = timezone(userTimezone), date = formatter(lang, zone, locale);
+  const capture = (thread = true): Scope => ({ context: epoch.current, thread: thread ? threadEpoch.current : null });
+  const current = (scope: Scope) => mounted.current && scope.context === epoch.current && (scope.thread === null || scope.thread === threadEpoch.current);
+  function assertCurrent(scope: Scope) { if (!current(scope)) throw new ContextChanged('context_changed'); }
+  function setText(value: string) { draftRef.current = value; setDraft(value); }
+  function saveRetry(value: Submission | null) { retryRef.current = value; setRetry(value); }
+  function clearTimeline() { timelineRef.current = []; beforeRef.current = null; setMessages([]); setBefore(null); }
+  function abortAll() { for (const controller of controllers.current) controller.abort(); controllers.current.clear(); }
+  function purge(statusCode: number) {
+    epoch.current += 1; threadEpoch.current += 1; operationVersion.current += 1;
+    abortAll(); busyRef.current = false; blockedRef.current = true; setBlocked(true);
+    setRows([]); setCursor(null); setSelected(''); setDetail(null); clearTimeline();
+    setAssignees([]); setAssignee(''); setText(''); saveRetry(null); setBusy(false); setLoading(false); setNotice('');
+    setToolsOpen(false); setNotesOpen(false); setLabelsOpen(false); setFocusNote(''); setFocusMention(''); setSnippet(null); seenBound.current = 0; seenFlight.current = false;
+    setToolsActivated(false); setNotesActivated(false); setLabelsActivated(false);
+    setCatalogFilterLabel(null);
+    setFocusMessage('');
+    mentionFlights.current.clear();
+    setError(t('Доступ изменился. История и черновик очищены.', 'Access changed. History and draft were cleared.'));
+    if (statusCode === 401) onSessionInvalid();
+  }
+  const feed = useInboxRealtime({ workspace, account, csrf, sessionId, blocked,
+    onReady: () => hub.allowBootstrap(), onReload: flags => hub.request(flags), onMode: mode => hub.setMode(mode), onDenied: purge });
+  async function api(path: string, scope: Scope, init: RequestInit = {}) {
+    assertCurrent(scope);
+    const controller = new AbortController(); controllers.current.add(controller);
+    const deadline = window.setTimeout(() => controller.abort(), 15_000);
+    try {
+      let response: Response;
+      try {
+        response = await fetch(path, { ...init, credentials: 'same-origin', cache: 'no-store', signal: init.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal,
+          headers: { 'Content-Type': 'application/json', 'X-Workspace-ID': workspace, 'X-CSRF-Token': csrf, ...init.headers } });
+      } catch { assertCurrent(scope); if (init.signal?.aborted && init.signal.reason === 'request_replaced') throw new ContextChanged('request_replaced'); throw new RequestFailure(0, 'response_unconfirmed'); }
+      assertCurrent(scope);
+      if ([401, 403, 404].includes(response.status)) { purge(response.status); throw new ContextChanged('access_changed'); }
+      let data: Record<string, unknown>;
+      try { data = response.status === 204 ? {} : await response.json(); }
+      catch { assertCurrent(scope); if (init.signal?.aborted && init.signal.reason === 'request_replaced') throw new ContextChanged('request_replaced'); throw new RequestFailure(response.status, 'response_unconfirmed'); }
+      assertCurrent(scope);
+      if (!response.ok) {
+        const code = (data.error as { code?: string } | undefined)?.code ?? 'request_failed';
+        throw new RequestFailure(response.status, code, data);
+      }
+      return data;
+    } finally { clearTimeout(deadline); controllers.current.delete(controller); }
+  }
+  const privateRequest = (path: string, init?: RequestInit) => { if (blockedRef.current || !mounted.current) throw new ContextChanged('access_changed'); return api(path, capture(), init); };
+  function openPrivateThread(id: string, noteId?: string, mentionId?: string, messageId?: string) { if (!uuid(id) || blockedRef.current) return; setSelected(id); setFocusNote(noteId ?? ''); setFocusMention(mentionId ?? ''); setFocusMessage(messageId ?? ''); setNotesOpen(Boolean(noteId)); setNotesActivated(Boolean(noteId)); setLabelsActivated(false); }
+  function filterByCatalogLabel(value: Label) { if (blockedRef.current || !mounted.current || value.account_id !== account) return; setCatalogFilterLabel(value); setLabelId(value.id); setQueue('all'); setStatus(''); setUnread(false); setNeedsReply(false); }
+  function insertReply(value: string) { if (!detail || !allowed('reply') || busyRef.current || retryRef.current?.kind === 'control') { setError(t('Откройте диалог с правом ответа. Шаблон ничего не отправил.', 'Open a conversation with reply permission. The saved reply sent nothing.')); return; } if (!plain(value, 4000, 16000)) return; setSnippet(value); }
+  const allowed = (action: string) => Boolean(detail?.allowed_actions.includes(action) && (action === 'set_labels' || detail.control_version < Number.MAX_SAFE_INTEGER));
+  async function loadList(scope: Scope, append = false, background = false, freshAfterJoin = false): Promise<void> {
+    const pending = listFlight.current;
+    if (pending && pending.scope.context === scope.context) { await pending.promise; assertCurrent(scope); if (!append && !freshAfterJoin) return; }
+    const promise = readList(scope, append, background); const flight = { scope, promise }; listFlight.current = flight;
+    try { await promise; } finally { if (listFlight.current === flight) listFlight.current = null; }
+  }
+  async function readList(scope: Scope, append = false, background = false) {
+    if (!account) return;
+    const version = ++listVersion.current;
+    const query = new URLSearchParams({ account_id: account, queue, limit: '30' });
+    if (status) query.set('status', status);
+    if (unread) query.set('unread', 'true'); if (needsReply) query.set('needs_reply', 'true'); if (labelId) query.set('label_id', labelId);
+    if (append && cursor) query.set('cursor', cursor);
+    const data = await api(`/v1/conversations?${query}`, scope, background ? { headers: { 'X-MP-Background': '1' } } : {});
+    assertCurrent(scope); if (version !== listVersion.current) return;
+    if (!Array.isArray(data.items) || data.items.length > 100) throw new Unconfirmed(); const items = data.items.map(item => conversationView(item, account));
+    setRows(old => append ? [...new Map([...old, ...items].map(item => [item.id, item])).values()] : items);
+    setCursor(typeof data.next_cursor === 'string' ? data.next_cursor : null);
+  }
+  async function loadThread(scope: Scope, older = false, background = false, freshAfterJoin = false): Promise<void> {
+    const pending = threadFlight.current;
+    if (pending && pending.scope.context === scope.context && pending.scope.thread === scope.thread) { await pending.promise; assertCurrent(scope); if (!older && !freshAfterJoin) return; }
+    const promise = readThread(scope, older, background); const flight = { scope, promise }; threadFlight.current = flight;
+    try { await promise; } finally { if (threadFlight.current === flight) threadFlight.current = null; }
+  }
+  async function readThread(scope: Scope, older = false, background = false) {
+    if (!selected) return;
+    const version = ++detailVersion.current;
+    const query = new URLSearchParams({ limit: '50' });
+    if (older && beforeRef.current !== null) query.set('before_sequence', String(beforeRef.current));
+    const result = await Promise.all([
+      api(`/v1/conversations/${encodeURIComponent(selected)}`, scope, background ? { headers: { 'X-MP-Background': '1' } } : {}),
+      api(`/v1/conversations/${encodeURIComponent(selected)}/messages?${query}`, scope, background ? { headers: { 'X-MP-Background': '1' } } : {}),
+      focusMessage ? api(`/v1/messages/${focusMessage}`, scope, background ? { headers: { 'X-MP-Background': '1' } } : {}) : Promise.resolve(null),
+    ]);
+    assertCurrent(scope); if (version !== detailVersion.current) return;
+    const next = conversationView(result[0], account);
+    if (next.id !== selected || next.account_id !== account) throw new RequestFailure(0, 'invalid_thread_scope');
+    setDetail(next);
+    if (!Array.isArray(result[1].items) || result[1].items.length > 100 || (result[1].next_before_sequence !== null && !integer(result[1].next_before_sequence, 1))) throw new Unconfirmed(); const items = result[1].items.map(messageView);
+    if (focusMessage) { const focused = result[2]; if (!record(focused) || focused.message_id !== focusMessage || focused.account_id !== account || focused.conversation_id !== selected) throw new Unconfirmed(); if (!items.some(item => (item.message_id ?? item.id) === focusMessage)) items.push(messageView(focused)); }
+    const hadTimeline = timelineRef.current.length > 0;
+    const merged = [...new Map([...timelineRef.current, ...items].map(item => [item.conversation_sequence, item])).values()].sort((a, b) => a.conversation_sequence - b.conversation_sequence);
+    timelineRef.current = merged; setMessages(merged);
+    // Polling upserts the current page without erasing explicitly loaded history.
+    if (older || !hadTimeline) {
+      beforeRef.current = typeof result[1].next_before_sequence === 'number' ? result[1].next_before_sequence : null;
+      setBefore(beforeRef.current);
+    }
+    if (next.allowed_actions.includes('assign')) {
+      const data = await api(`/v1/accounts/${encodeURIComponent(account)}/inbox-assignees`, scope, background ? { headers: { 'X-MP-Background': '1' } } : {});
+      assertCurrent(scope); if (version !== detailVersion.current) return;
+      const choices = data.items as Assignee[]; setAssignees(choices);
+      setAssignee(old => choices.some(item => item.membership_id === old) ? old : '');
+    } else { setAssignees([]); setAssignee(''); }
+  }
+  async function refresh(showLoading = false) {
+    if (!account || blockedRef.current || busyRef.current) return;
+    if (!hub.ready()) { feed.restart(); return; }
+    const scope = capture(false), threadScope = capture();
+    if (showLoading) setLoading(true);
+    try { await Promise.all([loadList(scope), selected ? loadThread(threadScope) : Promise.resolve()]); }
+    catch (cause) { if (current(scope) && !(cause instanceof ContextChanged)) setError((cause as Error).message); }
+    finally { if (current(scope) && showLoading) setLoading(false); }
+  }
+  useEffect(() => {
+    mounted.current = true; epoch.current += 1; threadEpoch.current += 1; abortAll();
+    blockedRef.current = false; busyRef.current = false; setBlocked(false); setBusy(false); setError(''); setNotice('');
+    setRows([]); setCursor(null); setSelected(''); setDetail(null); clearTimeline(); setAssignees([]); setAssignee(''); setText(''); saveRetry(null);
+    setToolsOpen(false); setNotesOpen(false); setLabelsOpen(false); setFocusNote(''); setFocusMention(''); setSnippet(null); seenBound.current = 0; seenFlight.current = false;
+    setToolsActivated(false); setNotesActivated(false); setLabelsActivated(false);
+    setFocusMessage('');
+    mentionFlights.current.clear();
+    const scope = capture(false); setLoading(Boolean(account));
+    if (account && hub.ready()) void loadList(scope).catch(cause => { if (current(scope) && !(cause instanceof ContextChanged)) setError((cause as Error).message); }).finally(() => { if (current(scope)) setLoading(false); });
+    return () => {
+      mounted.current = false; epoch.current += 1; threadEpoch.current += 1; abortAll();
+      draftRef.current = ''; retryRef.current = null; timelineRef.current = []; beforeRef.current = null;
+    };
+  }, [workspace, account, csrf, sessionId, queue, status, unread, needsReply, labelId]);
+  useEffect(() => {
+    threadEpoch.current += 1; detailVersion.current += 1; operationVersion.current += 1;
+    busyRef.current = false; setBusy(false); setDetail(null); clearTimeline(); setAssignees([]); setAssignee(''); setText(''); saveRetry(null); if (!blockedRef.current) setError(''); setNotice('');
+    setLabelsOpen(false); setSnippet(null); seenBound.current = 0; seenFlight.current = false;
+    if (!selected || blockedRef.current) return;
+    const scope = capture(); setLoading(true);
+    void loadThread(scope).catch(cause => { if (current(scope) && !(cause instanceof ContextChanged)) setError((cause as Error).message); }).finally(() => { if (current(scope)) setLoading(false); });
+    return () => { threadEpoch.current += 1; };
+  }, [selected]);
+  useEffect(() => { if (!selected || !focusMessage || blockedRef.current) return; const scope = capture(); void loadThread(scope).catch(cause => { if (current(scope) && !(cause instanceof ContextChanged)) setError((cause as Error).message); }); }, [focusMessage]);
+  useEffect(() => { setCatalogFilterLabel(null); setLabelId(''); }, [workspace, account, csrf, sessionId]);
+  useEffect(() => { if (focusMessage) timelineElement.current?.querySelector(`[data-message-id="${focusMessage}"]`)?.scrollIntoView({ block: 'nearest' }); }, [focusMessage, messages]);
+  useInboxRefresh(['list','attention'], async cause => {
+    if (blockedRef.current || busyRef.current) return false; const scope = capture(false);
+    try { await loadList(scope, false, true, (cause === 'metadata' || cause === 'initial')); }
+    catch (cause) { if (current(scope) && !(cause instanceof ContextChanged)) setError((cause as Error).message); }
+    finally { if (current(scope)) setLoading(false); }
+  }, Boolean(account) && !blocked, !busy);
+  useInboxRefresh(['thread','attention'], async cause => {
+    if (blockedRef.current || busyRef.current) return false; const scope = capture();
+    try { await loadThread(scope, false, true, (cause === 'metadata' || cause === 'initial')); }
+    catch (cause) { if (current(scope) && !(cause instanceof ContextChanged)) setError((cause as Error).message); }
+  }, Boolean(selected) && !blocked, !busy);
+  const presence = useInboxPresence({ lang, workspace, conversation: selected, account, csrf, mode: feed.mode, leaseRevision: feed.leaseRevision, connection: feed.connection,
+    request: privateRequest, onRestart: feed.restart, onDenied: purge, blocked });
+  useEffect(() => {
+    if (!detail?.attention || blocked || !selected || !timelineElement.current) return;
+    const scope = capture(), visible = new Set<number>(); let stopped = false, timer: number | undefined;
+    async function mark() {
+      if (stopped || !current(scope) || document.visibilityState !== 'visible' || document.querySelector('dialog[open]') || seenFlight.current || blockedRef.current || !visible.size) return;
+      const bound = Math.max(...visible), known = Math.max(seenBound.current, detail?.attention?.seen_inbound_sequence ?? 0);
+      if (!integer(bound, 1) || bound <= known) return;
+      seenBound.current = bound; seenFlight.current = true;
+      let succeeded = false;
+      try {
+        const value = await api(`/v1/conversations/${selected}/seen`, scope, { method: 'POST', headers: { 'X-MP-Background':'1' }, body: JSON.stringify({ incoming_sequence: bound }) });
+        if (value.conversation_id !== selected) throw new Unconfirmed(); const next = attention(value.attention); if (next.seen_inbound_sequence < bound) throw new Unconfirmed();
+        if (!current(scope)) return;
+        setDetail(old => old?.id === selected && (!old.attention || old.attention.last_inbound_live_sequence <= next.last_inbound_live_sequence) ? { ...old, attention: next } : old);
+        setRows(old => old.map(item => item.id === selected && (!item.attention || item.attention.last_inbound_live_sequence <= next.last_inbound_live_sequence) ? { ...item, attention: next } : item));
+        succeeded = true;
+      } catch (cause) { if (current(scope) && !(cause instanceof ContextChanged)) { if (seenBound.current === bound) seenBound.current = detail?.attention?.seen_inbound_sequence ?? 0; setError((cause as Error).message); } }
+      finally { if (current(scope)) { seenFlight.current = false; if (!stopped && succeeded) timer = window.setTimeout(() => void mark(), 200); } }
+    }
+    const observer = new IntersectionObserver(entries => { for (const entry of entries) { const sequence = Number((entry.target as HTMLElement).dataset.incomingSequence); if (entry.isIntersecting && entry.intersectionRatio > 0) visible.add(sequence); else visible.delete(sequence); } void mark(); }, { threshold: [0, 0.1] });
+    for (const node of timelineElement.current.querySelectorAll('[data-incoming-sequence]')) observer.observe(node);
+    const visibility = () => { if (document.visibilityState === 'visible') void mark(); }; document.addEventListener('visibilitychange', visibility); document.addEventListener('close', visibility, true);
+    return () => { stopped = true; if (timer !== undefined) clearTimeout(timer); observer.disconnect(); document.removeEventListener('visibilitychange', visibility); document.removeEventListener('close', visibility, true); };
+  }, [selected, messages, Boolean(detail?.attention), blocked]);
+  async function markMention(id: string, background=false) {
+    if (!uuid(id) || mentionFlights.current.has(id) || blockedRef.current) return; mentionFlights.current.add(id);
+    const scope = capture(); try { const value = await api(`/v1/inbox-mentions/${id}/seen`, scope, { method: 'POST', ...(background?{headers:{'X-MP-Background':'1'}}:{}), body: '{}' }); if (value.id !== id || !utcDate(value.seen_at)) throw new Unconfirmed(); if (current(scope)) setFocusMention(''); }
+    catch (cause) { if (current(scope) && !(cause instanceof ContextChanged)) setError((cause as Error).message); }
+    finally { if (current(scope)) mentionFlights.current.delete(id); }
+  }
+  async function submit(submission: Submission) {
+    if (busyRef.current || !detail) return;
+    const scope = capture(), operation = ++operationVersion.current;
+    const active = () => current(scope) && operation === operationVersion.current;
+    busyRef.current = true; setBusy(true); setError(''); setNotice(''); saveRetry(submission);
+    try {
+      const data = await api(submission.path, scope, { method: submission.method, headers: { 'Idempotency-Key': submission.id }, body: JSON.stringify(submission.body) });
+      if (!active()) return;
+      saveRetry(null);
+      if (submission.kind === 'reply') {
+        if (draftRef.current === (submission.body as { text: string }).text) setText('');
+        setNotice(`reply:${String(data.message_id ?? '')}`);
+      } else setNotice('control_saved');
+      await Promise.all([loadThread(scope), loadList({ ...scope, thread: null })]);
+    } catch (cause) {
+      if (!active() || cause instanceof ContextChanged) return;
+      if (cause instanceof RequestFailure && cause.status === 409) {
+        saveRetry(null); setText(''); setError(t('Диалог изменился. Проверьте назначение и выполните действие заново.', 'The conversation changed. Check the assignment and act again.') + ` (${cause.code})`);
+        try { await loadThread(scope); } catch (refreshCause) { if (active() && !(refreshCause instanceof ContextChanged)) setError((refreshCause as Error).message); }
+      } else {
+        if (!(cause instanceof RequestFailure) || (cause.status > 0 && cause.status < 500)) saveRetry(null);
+        setError((cause as Error).message);
+      }
+    } finally { if (active()) { busyRef.current = false; setBusy(false); } }
+  }
+  function reply() {
+    if (!detail || !allowed('reply') || !draft.trim() || retryRef.current?.kind === 'control') return;
+    const body = { text: draft, expected_control_version: detail.control_version };
+    const last = retryRef.current;
+    const submission = last?.kind === 'reply' && last.path === `/v1/conversations/${detail.id}/messages` && (last.body as { text: string }).text === draft ? last : {
+      id: crypto.randomUUID(), path: `/v1/conversations/${detail.id}/messages`, method: 'POST', body, kind: 'reply' as const,
+    };
+    void submit(submission);
+  }
+  function control(action: string, extra = {}) {
+    if (!detail || !allowed(action) || retryRef.current) return;
+    const statusAction = action === 'resolve' || action === 'reopen';
+    const body = { expected_control_version: detail.control_version, ...(statusAction ? { status: action === 'resolve' ? 'resolved' : 'open' } : {}), ...extra };
+    const path = `/v1/conversations/${detail.id}/${statusAction ? 'status' : action === 'resume_automation' ? 'resume-automation' : action}`;
+    const submission = {
+      id: crypto.randomUUID(), path, method: statusAction ? 'PATCH' : 'POST', body, kind: 'control' as const,
+    };
+    void submit(submission);
+  }
+  function retryAccess() { blockedRef.current = false; setBlocked(false); setError(''); setLoading(true); feed.restart(); }
+  const filterLabels = [...new Map([...rows.flatMap(item => item.labels?.items ?? []), ...(detail?.labels?.items ?? []), ...(catalogFilterLabel?.account_id === account ? [catalogFilterLabel] : [])].map(item => [item.id, item])).values()];
+  return <section className="inbox" aria-label={t('Общий inbox', 'Shared inbox')}>
+    <div className="intro inbox-intro"><div><div className="eyebrow">INBOX</div><h1>{t('Диалоги команды', 'Team conversations')}</h1><p>{t('Назначение и ручное управление сохраняются на сервере.', 'Assignment and manual control are saved on the server.')}</p></div><button className="secondary" disabled={busy || (loading && !blocked) || !account} onClick={() => void (blocked ? retryAccess() : refresh(true))}>{t('Обновить inbox', 'Refresh inbox')}</button></div>
+    <div className="inbox-scope"><label>{t('Аккаунт inbox', 'Inbox account')}<select aria-label={t("Аккаунт inbox", "Inbox account")} value={account} onChange={event => onAccountChange(event.target.value)}><option value="" disabled>{t('Выберите аккаунт', 'Select account')}</option>{accounts.map(item => <option key={item.id} value={item.id}>{item.name ?? item.display_name ?? item.id}</option>)}</select></label><label>{t('Очередь', 'Queue')}<select aria-label={t("Очередь", "Queue")} value={queue} onChange={event => setQueue(event.target.value)}><option value="unassigned">{t('Без назначения', 'Unassigned')}</option><option value="mine">{t('Мои', 'Mine')}</option><option value="all">{t('Все доступные', 'All accessible')}</option></select></label><label>{t('Статус диалога', 'Conversation status')}<select aria-label={t("Статус диалога", "Conversation status")} value={status} onChange={event => setStatus(event.target.value)}><option value="open">{t('Открытые', 'Open')}</option><option value="resolved">{t('Решённые', 'Resolved')}</option><option value="">{t('Все статусы', 'All statuses')}</option></select></label></div>
+    <div className="inbox-collaboration-bar"><label className="inbox-check"><input type="checkbox" checked={unread} onChange={event => setUnread(event.target.checked)} />{t('Непрочитанные в панели', 'Unread in panel')}</label><label className="inbox-check"><input type="checkbox" checked={needsReply} onChange={event => setNeedsReply(event.target.checked)} />{t('Требуют ответа', 'Need a reply')}</label><label>{t('Фильтр по метке', 'Label filter')}<select aria-label={t('Фильтр по метке','Label filter')} value={labelId} onChange={event => setLabelId(event.target.value)}><option value="">{t('Все метки', 'All labels')}</option>{filterLabels.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}{labelId && !filterLabels.some(item => item.id === labelId) && <option value={labelId}>{labelId}</option>}</select></label><button className="secondary" disabled={blocked || !account} aria-expanded={toolsOpen} onClick={() => {setToolsActivated(true);setToolsOpen(value => !value)}}>{t('Совместная работа', 'Collaboration')}</button></div>
+    <div className={`inbox-feed ${feed.mode}`} role="status" aria-label={t('Обновление inbox','Inbox updates')}><strong>{feed.mode==='connected'?t('Обновления подключены','Updates connected'):feed.mode==='degraded'?t('Поток недоступен: резервное обновление','Stream unavailable: fallback refresh'):feed.mode==='paused'?t('Обновления приостановлены','Updates paused'):feed.mode==='blocked'?t('Доступ изменился','Access changed'):t('Подключение обновлений…','Connecting updates…')}</strong><span>{feed.mode==='connected'?t('Изменения обновляются по сигналу; сроки хранения проверяются каждые 30 секунд.','Changes refresh on a signal; retention is checked every 30 seconds.'):feed.mode==='degraded'?t('Проверка каждые 5 секунд при видимой странице.','Checks every 5 seconds while this page is visible.'):t('Фоновые обновления не продлевают неактивную сессию.','Background updates do not extend an idle session.')}</span></div><p className="muted inbox-poll-note">{t('Отметка панели касается только видимого входящего; прочтение у провайдера и потребность в ответе учитываются отдельно.','Panel read marks only visible incoming; provider read and need for a reply are separate.')}</p>
+    <p className="muted inbox-timezone">{t('Часовой пояс отображения', 'Display timezone')}: <strong>{zone}</strong>{!userTimezone || zone !== userTimezone ? ` · ${t('сохранённый пояс не получен; показан UTC', 'saved timezone unavailable; UTC displayed')}` : ''}. {t('Изменение часового пояса в профиле пока недоступно.', 'Profile timezone editing is not yet available.')}</p>
+    {toolsActivated && !blocked && <div hidden={!toolsOpen}><InboxTools key={selected} lang={lang} account={account} role={role} request={privateRequest} formatDate={date} onOpen={openPrivateThread} onInsert={insertReply} onFilterLabel={filterByCatalogLabel} initialTab={toolsTab} active={toolsOpen} /></div>}
+    <div className="inbox-columns"><section className="panel inbox-list" aria-label={t('Список диалогов', 'Conversation list')}><div className="panel-title"><h2>{t('Диалоги', 'Conversations')}</h2><span className="count">{rows.length}</span></div>{rows.map(item => <button type="button" className={`inbox-conversation ${selected === item.id ? 'chosen' : ''}`} key={item.id} onClick={() => {setSelected(item.id);setFocusNote('');setFocusMention('');setFocusMessage('');setNotesOpen(false);setNotesActivated(false);setLabelsActivated(false)}} aria-pressed={selected === item.id}><strong>{item.destination.kind}:{item.destination.id}</strong><span>{item.last_message?.content?.text ?? item.last_message?.text ?? '—'}</span><small>{item.status} · {item.control_mode} · {item.synthetic ? 'synthetic' : t('Провайдер', 'Provider')}{item.history_only ? ' · history_import' : ''}</small><small>{item.assignee_membership_id ? t('Назначен', 'Assigned') : t('Без назначения', 'Unassigned')} · {date(item.last_activity_at)}</small><code>{item.id}</code>{item.attention&&<div className="inbox-attention">{item.attention.unread&&<span>{t('Не прочитано в панели','Unread in panel')}</span>}{item.attention.needs_reply&&<span>{t('Требует ответа','Needs reply')}</span>}</div>}{item.labels&&<div className="inbox-label-badges">{item.labels.items.map(label=><span className={`inbox-label color-${label.color}`} key={label.id}>{label.name}{label.archived_at?` · ${t('архив','archived')}`:''}</span>)}</div>}</button>)}{!rows.length && <p className="inbox-empty">{loading ? t('Загрузка…', 'Loading…') : t('В этой очереди нет диалогов.', 'No conversations in this queue.')}</p>}{cursor && <button className="quiet inbox-more" disabled={loading || busy} onClick={() => { const scope = capture(false); setLoading(true); void loadList(scope, true).catch(cause => { if (current(scope) && !(cause instanceof ContextChanged)) setError((cause as Error).message); }).finally(() => { if (current(scope)) setLoading(false); }); }}>{t('Ещё диалоги', 'More conversations')}</button>}</section>
+      <section className="panel inbox-thread" aria-label={t('Переписка диалога', 'Conversation thread')}>{detail ? <><div className="inbox-thread-heading"><h2>{detail.destination.kind}:{detail.destination.id}</h2><code>{detail.id}</code><p>{detail.status} · {detail.control_mode} · {t('Версия', 'Version')} {detail.control_version} · {detail.synthetic ? 'synthetic' : t('Провайдер', 'Provider')}</p><p>{t('Назначение', 'Assignment')}: <code>{detail.assignee_membership_id ?? '—'}</code></p>{detail.contact && <p>{t('Контакт', 'Contact')}: <code>{detail.contact.provider_user_id}</code> · {detail.contact.identity_evidence}</p>}{detail.attention&&<div className="inbox-attention"><span>{detail.attention.unread?t('Не прочитано в панели','Unread in panel'):t('Прочитано в панели','Read in panel')}</span><span>{detail.attention.needs_reply?t('Требует ответа','Needs reply'):t('Ответ покрывает текущие входящие','Current incoming covered by a reply')}</span>{detail.status==='resolved'&&detail.attention.needs_reply&&<p>{t('Есть входящее без подтверждённого ответа. Решённый диалог не открывается автоматически.','An incoming message has no confirmed reply. Resolved conversations do not reopen automatically.')}</p>}</div>}<div className="inbox-controls">{allowed('claim') && <button className="secondary" disabled={busy || Boolean(retry)} onClick={() => control('claim')}>{t('Взять диалог', 'Claim conversation')}</button>}{allowed('release') && <button className="secondary" disabled={busy || Boolean(retry)} onClick={() => control('release')}>{t('Освободить диалог', 'Release conversation')}</button>}{allowed('takeover') && <button className="secondary" disabled={busy || Boolean(retry)} onClick={() => control('takeover')}>{t('Перейти к ручному ответу', 'Take over manually')}</button>}{allowed('resume_automation') && <button className="secondary" disabled={busy || Boolean(retry)} onClick={() => control('resume_automation')}>{t('Возобновить автоматику', 'Resume automation')}</button>}{allowed('resolve') && <button className="secondary" disabled={busy || Boolean(retry)} onClick={() => control('resolve')}>{t('Решить диалог', 'Resolve conversation')}</button>}{allowed('reopen') && <button className="secondary" disabled={busy || Boolean(retry)} onClick={() => control('reopen')}>{t('Открыть снова', 'Reopen conversation')}</button>}</div>{allowed('assign') && <div className="inbox-assignment"><label>{t('Назначить оператора', 'Assign operator')}<select aria-label={t("Назначить оператора", "Assign operator")} value={assignee} onChange={event => setAssignee(event.target.value)}><option value="">{t('Выберите оператора', 'Select operator')}</option>{assignees.map(item => <option key={item.membership_id} value={item.membership_id}>{item.email ?? item.membership_id}{item.role ? ` · ${item.role}` : ''}</option>)}</select></label><button className="secondary" disabled={busy || Boolean(retry) || !assignee} onClick={() => control('assign', { assignee_membership_id: assignee })}>{t('Назначить', 'Assign')}</button>{detail.assignee_membership_id && <button className="quiet" disabled={busy || Boolean(retry)} onClick={() => control('assign', { assignee_membership_id: null })}>{t('Снять назначение', 'Clear assignment')}</button>}</div>}{detail.control_mode === 'manual' && <p className="inbox-mode-note">{t('Автоматика приостановлена только в этом диалоге. Уже начатая отправка может завершиться.', 'Automation is paused only in this conversation. A send already started may finish.')}</p>}</div>
+      <div className="inbox-timeline" ref={timelineElement}>{before !== null && <button className="quiet inbox-more" disabled={loading || busy} onClick={() => { const scope = capture(); setLoading(true); void loadThread(scope, true).catch(cause => { if (current(scope) && !(cause instanceof ContextChanged)) setError((cause as Error).message); }).finally(() => { if (current(scope)) setLoading(false); }); }}>{t('Ранние сообщения', 'Earlier messages')}</button>}{messages.map(item => <article data-message-id={item.message_id??item.id} data-incoming-sequence={item.direction==='inbound'&&item.source!=='history_import'&&integer(item.conversation_sequence,1)?item.conversation_sequence:undefined} className={`inbox-message ${item.direction}`} key={item.message_id ?? item.id ?? item.conversation_sequence}><div className="inbox-message-meta"><span>{item.direction === 'inbound' ? t('Входящее', 'Incoming') : t('Исходящее', 'Outgoing')} · {item.actor_origin} · {item.source}</span><span>{date(item.created_at)}</span></div><p>{item.content?.text ?? item.text ?? '—'}</p><div className="inbox-message-evidence"><span className={`state ${item.status}`}>{item.status}</span><span>{item.synthetic ? 'synthetic' : t('Провайдер', 'Provider')}</span><code>{item.destination.kind}:{item.destination.id}</code><code>#{item.conversation_sequence} · {item.message_id ?? item.id}</code>{item.observed_provider_chat_id != null && <span>{t('Наблюдаемый chat ID', 'Observed chat ID')}: <code>{item.observed_provider_chat_id}</code></span>}{item.provider_timestamp && <span>{t('Время провайдера', 'Provider time')}: {date(item.provider_timestamp)}</span>}</div></article>)}{!messages.length && <p className="inbox-empty">{t('Сообщений пока нет.', 'No messages yet.')}</p>}</div>
+      <InboxPresence lang={lang} view={presence}/><form className="inbox-compose" onSubmit={event => { event.preventDefault(); reply(); }}><label>{t('Ответ оператора', 'Operator reply')}<textarea aria-label={t('Ответ оператора','Operator reply')} rows={4} maxLength={4000} value={draft} disabled={!allowed('reply')} onBlur={()=>presence.typing('reply',false)} onChange={event => { presence.typing('reply',true); setText(event.target.value); if (retryRef.current?.kind === 'reply' && (retryRef.current.body as { text: string }).text !== event.target.value) saveRetry(null); }}/></label><button className="primary" disabled={busy || retry?.kind === 'control' || !allowed('reply') || !draft.trim()}>{t('Отправить ответ', 'Send reply')}</button>{!allowed('reply') && <p className="muted">{t('Право ответа определяется текущим назначением на сервере.', 'Reply permission follows the current server assignment.')}</p>}<button type="button" className="quiet" disabled={busy||retry?.kind==='control'} onClick={()=>{setToolsTab('replies');setToolsActivated(true);setToolsOpen(true)}}>{t('Выбрать сохранённый ответ','Choose saved reply')}</button></form><div className="inbox-thread-tools"><div className="inbox-private-actions"><button className="secondary" aria-expanded={notesOpen} onClick={()=>{setNotesActivated(true);setNotesOpen(value=>!value)}}>{t('Внутренние заметки','Internal notes')}</button><button className="secondary" aria-expanded={labelsOpen} onClick={()=>{setLabelsActivated(true);setLabelsOpen(value=>!value)}}>{t('Метки диалога','Conversation labels')}</button></div>{notesActivated&&!blocked&&<div hidden={!notesOpen}><InboxNotes key={`${selected}:${focusNote}`} lang={lang} account={account} conversation={selected} request={privateRequest} formatDate={date} active={notesOpen} onTyping={active=>presence.typing('note',active)} focusNote={focusNote} focusMention={focusMention} onFocusVisible={focusMention?background=>void markMention(focusMention,background):undefined}/></div>}{labelsActivated&&!blocked&&<div hidden={!labelsOpen}><InboxLabels key={selected} lang={lang} account={account} conversation={selected} active={labelsOpen} canSet={allowed('set_labels')} request={privateRequest}/></div>}</div></> : <p className="inbox-empty">{selected && loading ? t('Загрузка диалога…', 'Loading conversation…') : t('Выберите диалог из списка.', 'Select a conversation from the list.')}</p>}</section></div>
+    {retry && <div className="retry inbox-retry"><button className="secondary" disabled={busy || !detail} onClick={() => void submit(retry)}>{t('Повторить прежний запрос', 'Retry previous request')}</button><p>{t('Ответ не подтверждён. Повтор сохраняет текст, версию и ключ прежнего запроса.', 'Response unconfirmed. Retry keeps the original text, version and request key.')}</p></div>}
+    {snippet !== null && detail && !blocked && <InboxReplyInsert lang={lang} text={snippet} draft={draft} onCancel={() => setSnippet(null)} onChoose={value => { if (allowed('reply') && !busyRef.current) { setText(value); if (retryRef.current?.kind === 'reply') saveRetry(null); } setSnippet(null); }} />}
+    {error && <div role="alert" className="feedback error">{error}</div>}{notice && <div role="status" className="feedback success">{notice.startsWith('reply:') ? t('Ответ сохранён и принят в очередь. ', 'Reply stored and queued. ') + notice.slice(6) : t('Состояние диалога сохранено.', 'Conversation state saved.')}</div>}
+  </section>;
+}
