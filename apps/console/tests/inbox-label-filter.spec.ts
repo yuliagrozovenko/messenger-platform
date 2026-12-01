@@ -34,3 +34,29 @@ for (const archived of [false, true]) {
     await expect(page.locator('.inbox-conversation')).not.toContainText('off-page-customer');
   });
 }
+
+test('quick queues replace advanced filters and keep requests scoped to the selected account', async ({ page }) => {
+  const { state } = await collaborationBackend(page, 'operator');
+  await openInbox(page, false);
+  const queues = page.getByRole('group', { name: 'Быстрые очереди' });
+  await expect(queues.getByRole('button', { name: 'Открытые без назначения' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('checkbox', { name: 'Непрочитанные в панели' }).check();
+  await expect(queues.getByRole('button', { name: 'Открытые без назначения' })).toHaveAttribute('aria-pressed', 'false');
+
+  for (const [label, queue, status, needsReply] of [
+    ['Ожидают ответа', 'all', 'open', 'true'],
+    ['Мои открытые', 'mine', 'open', null],
+    ['Решённые', 'all', 'resolved', null],
+  ] as const) {
+    const button = queues.getByRole('button', { name: label, exact: true });
+    const from = state.requests.length;
+    await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => state.requests.slice(from).find(request =>
+      request.path === '/v1/conversations' && request.query.get('queue') === queue
+        && request.query.get('status') === status && request.query.get('needs_reply') === needsReply
+        && request.query.get('account_id') === ACCOUNT && !request.query.has('unread')
+        && !request.query.has('label_id') && request.headers['x-workspace-id'] === WORKSPACE,
+    )?.method).toBe('GET');
+  }
+});

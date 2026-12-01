@@ -130,3 +130,19 @@
 .inbox-presence p {margin:.35rem 0}
 .inbox-presence ul {padding-left:1.2rem;margin:.4rem 0}
 .inbox-presence code {overflow-wrap:anywhere;word-break:break-all}
+
+.inbox-quick-queues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.inbox-quick-queues + .inbox-scope { margin-top: 14px; }
+
+.inbox-quick-queues .secondary[aria-pressed="true"] {
+  border-color: #b7a8ec;
+  background: #ede7ff;
+  color: #44318c;
+  font-weight: 650;
+}

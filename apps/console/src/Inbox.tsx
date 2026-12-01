@@ -9,6 +9,13 @@ import InboxReplyInsert from './InboxReplyInsert';
 import { type Label, formatter, timezone, uuid, integer, record, label, text as boundedText, date as utcDate, Unconfirmed, plain } from './inboxPrivate';
 import './Inbox.css';
 
+const quickQueues = [
+  { id: 'mine', ru: 'Мои открытые', en: 'My open conversations', queue: 'mine', status: 'open', needsReply: false },
+  { id: 'unassigned', ru: 'Открытые без назначения', en: 'Open and unassigned', queue: 'unassigned', status: 'open', needsReply: false },
+  { id: 'reply', ru: 'Ожидают ответа', en: 'Awaiting reply', queue: 'all', status: 'open', needsReply: true },
+  { id: 'resolved', ru: 'Решённые', en: 'Resolved', queue: 'all', status: 'resolved', needsReply: false },
+] as const;
+
 type Destination = { kind: 'chat' | 'user'; id: string };
 type Message = {
   message_id?: string; id?: string; conversation_sequence: number; status: string;
@@ -348,6 +355,23 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
   const filterLabels = [...new Map([...rows.flatMap(item => item.labels?.items ?? []), ...(detail?.labels?.items ?? []), ...(catalogFilterLabel?.account_id === account ? [catalogFilterLabel] : [])].map(item => [item.id, item])).values()];
   return <section className="inbox" aria-label={t('Общий inbox', 'Shared inbox')}>
     <div className="intro inbox-intro"><div><div className="eyebrow">INBOX</div><h1>{t('Диалоги команды', 'Team conversations')}</h1><p>{t('Назначение и ручное управление сохраняются на сервере.', 'Assignment and manual control are saved on the server.')}</p></div><button className="secondary" disabled={busy || (loading && !blocked) || !account} onClick={() => void (blocked ? retryAccess() : refresh(true))}>{t('Обновить inbox', 'Refresh inbox')}</button></div>
+    <div className="inbox-quick-queues" role="group" aria-label={t('Быстрые очереди', 'Quick queues')}>
+      {quickQueues.map(view => (
+        <button key={view.id} type="button" className="secondary"
+          aria-pressed={!unread && !labelId && view.queue === queue && view.status === status && view.needsReply === needsReply}
+          disabled={!account || blocked || busy || Boolean(retry)}
+          onClick={() => {
+            setQueue(view.queue);
+            setStatus(view.status);
+            setNeedsReply(view.needsReply);
+            setUnread(false);
+            setLabelId('');
+            setCatalogFilterLabel(null);
+          }}>
+          {t(view.ru, view.en)}
+        </button>
+      ))}
+    </div>
     <div className="inbox-scope"><label>{t('Аккаунт inbox', 'Inbox account')}<select aria-label={t("Аккаунт inbox", "Inbox account")} value={account} onChange={event => onAccountChange(event.target.value)}><option value="" disabled>{t('Выберите аккаунт', 'Select account')}</option>{accounts.map(item => <option key={item.id} value={item.id}>{item.name ?? item.display_name ?? item.id}</option>)}</select></label><label>{t('Очередь', 'Queue')}<select aria-label={t("Очередь", "Queue")} value={queue} onChange={event => setQueue(event.target.value)}><option value="unassigned">{t('Без назначения', 'Unassigned')}</option><option value="mine">{t('Мои', 'Mine')}</option><option value="all">{t('Все доступные', 'All accessible')}</option></select></label><label>{t('Статус диалога', 'Conversation status')}<select aria-label={t("Статус диалога", "Conversation status")} value={status} onChange={event => setStatus(event.target.value)}><option value="open">{t('Открытые', 'Open')}</option><option value="resolved">{t('Решённые', 'Resolved')}</option><option value="">{t('Все статусы', 'All statuses')}</option></select></label></div>
     <div className="inbox-collaboration-bar"><label className="inbox-check"><input type="checkbox" checked={unread} onChange={event => setUnread(event.target.checked)} />{t('Непрочитанные в панели', 'Unread in panel')}</label><label className="inbox-check"><input type="checkbox" checked={needsReply} onChange={event => setNeedsReply(event.target.checked)} />{t('Требуют ответа', 'Need a reply')}</label><label>{t('Фильтр по метке', 'Label filter')}<select aria-label={t('Фильтр по метке','Label filter')} value={labelId} onChange={event => setLabelId(event.target.value)}><option value="">{t('Все метки', 'All labels')}</option>{filterLabels.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}{labelId && !filterLabels.some(item => item.id === labelId) && <option value={labelId}>{labelId}</option>}</select></label><button className="secondary" disabled={blocked || !account} aria-expanded={toolsOpen} onClick={() => {setToolsActivated(true);setToolsOpen(value => !value)}}>{t('Совместная работа', 'Collaboration')}</button></div>
     <div className={`inbox-feed ${feed.mode}`} role="status" aria-label={t('Обновление inbox','Inbox updates')}><strong>{feed.mode==='connected'?t('Обновления подключены','Updates connected'):feed.mode==='degraded'?t('Поток недоступен: резервное обновление','Stream unavailable: fallback refresh'):feed.mode==='paused'?t('Обновления приостановлены','Updates paused'):feed.mode==='blocked'?t('Доступ изменился','Access changed'):t('Подключение обновлений…','Connecting updates…')}</strong><span>{feed.mode==='connected'?t('Изменения обновляются по сигналу; сроки хранения проверяются каждые 30 секунд.','Changes refresh on a signal; retention is checked every 30 seconds.'):feed.mode==='degraded'?t('Проверка каждые 5 секунд при видимой странице.','Checks every 5 seconds while this page is visible.'):t('Фоновые обновления не продлевают неактивную сессию.','Background updates do not extend an idle session.')}</span></div><p className="muted inbox-poll-note">{t('Отметка панели касается только видимого входящего; прочтение у провайдера и потребность в ответе учитываются отдельно.','Panel read marks only visible incoming; provider read and need for a reply are separate.')}</p>
