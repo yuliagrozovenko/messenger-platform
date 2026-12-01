@@ -7108,6 +7108,201 @@
         }
       }
     },
+    "/v1/accounts/{account_id}/inbox-calendar": {
+      "get": {
+        "tags": [
+          "Inbox working calendar"
+        ],
+        "summary": "Get Calendar",
+        "operationId": "get_calendar_v1_accounts__account_id__inbox_calendar_get",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Inbox working calendar"
+        ],
+        "summary": "Save Calendar",
+        "operationId": "save_calendar_v1_accounts__account_id__inbox_calendar_put",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalendarUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/{account_id}/inbox-calendar/preview": {
+      "post": {
+        "tags": [
+          "Inbox working calendar"
+        ],
+        "summary": "Preview Calendar",
+        "operationId": "preview_calendar_v1_accounts__account_id__inbox_calendar_preview_post",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalendarPreview"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkingDeadline"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/accounts/{account_id}/inbox-priorities/{conversation_id}": {
       "put": {
         "tags": [
@@ -8733,6 +8928,98 @@
           "expected_version"
         ],
         "title": "AvailabilityUpdate"
+      },
+      "CalendarException": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "intervals": {
+            "items": {
+              "$ref": "#/components/schemas/WorkingInterval"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Intervals"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "date",
+          "intervals"
+        ],
+        "title": "CalendarException"
+      },
+      "CalendarPreview": {
+        "properties": {
+          "calendar": {
+            "$ref": "#/components/schemas/WorkingCalendar"
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start At"
+          },
+          "working_minutes": {
+            "type": "integer",
+            "maximum": 10080.0,
+            "minimum": 1.0,
+            "title": "Working Minutes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "calendar",
+          "start_at",
+          "working_minutes"
+        ],
+        "title": "CalendarPreview"
+      },
+      "CalendarState": {
+        "properties": {
+          "calendar": {
+            "$ref": "#/components/schemas/WorkingCalendar"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "can_manage": {
+            "type": "boolean",
+            "title": "Can Manage"
+          }
+        },
+        "type": "object",
+        "required": [
+          "calendar",
+          "version",
+          "can_manage"
+        ],
+        "title": "CalendarState"
+      },
+      "CalendarUpdate": {
+        "properties": {
+          "calendar": {
+            "$ref": "#/components/schemas/WorkingCalendar"
+          },
+          "expected_version": {
+            "type": "integer",
+            "exclusiveMaximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expected Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "calendar",
+          "expected_version"
+        ],
+        "title": "CalendarUpdate"
       },
       "CancelRequest": {
         "properties": {
@@ -10911,6 +11198,94 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WorkingCalendar": {
+        "properties": {
+          "timezone": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Timezone"
+          },
+          "week": {
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/WorkingInterval"
+              },
+              "type": "array",
+              "maxItems": 8
+            },
+            "type": "array",
+            "maxItems": 7,
+            "minItems": 7,
+            "title": "Week",
+            "description": "Monday through Sunday"
+          },
+          "exceptions": {
+            "items": {
+              "$ref": "#/components/schemas/CalendarException"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Exceptions"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "timezone",
+          "week",
+          "exceptions"
+        ],
+        "title": "WorkingCalendar"
+      },
+      "WorkingDeadline": {
+        "properties": {
+          "is_open": {
+            "type": "boolean",
+            "title": "Is Open"
+          },
+          "available_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Available At"
+          },
+          "due_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Due At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "is_open",
+          "available_at",
+          "due_at"
+        ],
+        "title": "WorkingDeadline"
+      },
+      "WorkingInterval": {
+        "properties": {
+          "start_minute": {
+            "type": "integer",
+            "exclusiveMaximum": 1440.0,
+            "minimum": 0.0,
+            "title": "Start Minute"
+          },
+          "end_minute": {
+            "type": "integer",
+            "maximum": 1440.0,
+            "exclusiveMinimum": 0.0,
+            "title": "End Minute"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start_minute",
+          "end_minute"
+        ],
+        "title": "WorkingInterval"
       },
       "WorkspaceCreate": {
         "properties": {

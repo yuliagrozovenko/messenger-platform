@@ -17,6 +17,7 @@ TEAM_MEMBERS = f"{SCHEMA}.routing_team_members"
 TEAM_ASSIGNMENTS = f"{SCHEMA}.conversation_team_assignments"
 ROUTING_SETTINGS = f"{SCHEMA}.routing_settings"
 ROUTING_OPERATORS = f"{SCHEMA}.routing_operators"
+WORKING_CALENDARS = f"{SCHEMA}.working_calendars"
 
 
 async def install(url: str, runtime_role: str) -> None:
@@ -474,5 +475,31 @@ async def install(url: str, runtime_role: str) -> None:
                     await connection.exec_driver_sql(f"CREATE POLICY routing_update ON {resource} FOR UPDATE "
                                                     f"USING ({writable}) WITH CHECK ({writable})")
                     await connection.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON {resource} TO "{runtime_role}"')
+            calendar_exists = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{WORKING_CALENDARS}') IS NOT NULL")).scalar_one()
+            if not calendar_exists:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {WORKING_CALENDARS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        calendar jsonb NOT NULL CHECK (jsonb_typeof(calendar) = 'object'),
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        PRIMARY KEY (tenant_id, account_id),
+                        FOREIGN KEY (tenant_id, account_id)
+                            REFERENCES public.messenger_accounts (tenant_id, id) ON DELETE CASCADE
+                    )
+                """)
+                tenant = "tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+                writable = f"""{tenant}
+                    AND account_id = NULLIF(current_setting('app.inbox_calendar_account', true), '')::uuid"""
+                await connection.exec_driver_sql(f"ALTER TABLE {WORKING_CALENDARS} ENABLE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(f"ALTER TABLE {WORKING_CALENDARS} FORCE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY calendar_read ON {WORKING_CALENDARS} FOR SELECT USING ({tenant})")
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY calendar_add ON {WORKING_CALENDARS} FOR INSERT WITH CHECK ({writable})")
+                await connection.exec_driver_sql(f"CREATE POLICY calendar_update ON {WORKING_CALENDARS} FOR UPDATE "
+                                                f"USING ({writable}) WITH CHECK ({writable})")
+                await connection.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON {WORKING_CALENDARS} TO "{runtime_role}"')
     finally:
         await engine.dispose()

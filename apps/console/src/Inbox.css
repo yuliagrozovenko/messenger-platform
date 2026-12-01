@@ -95,6 +95,27 @@
 .inbox-auto-routing h4 { margin: 0 0 8px; }
 .inbox-auto-routing p { margin: 8px 0; }
 .inbox-auto-routing form label { margin-bottom: 12px; }
+.inbox-calendar { margin-bottom: 14px; padding: 14px 20px; }
+.inbox-calendar-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(250px, 1fr); gap: 24px; }
+.inbox-calendar fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.inbox-calendar h4 { margin: 14px 0 8px; }
+.inbox-calendar-hours, .inbox-calendar-interval, .inbox-calendar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.inbox-calendar-hours { border-top: 1px solid #e7edf1; padding: 5px 0; }
+.inbox-calendar-hours > strong { min-width: 36px; }
+.inbox-calendar-intervals { display: grid; flex: 1 1 210px; gap: 4px; }
+.inbox-calendar-interval input { width: auto; }
+.inbox-calendar-actions, .inbox-calendar label { margin: 8px 0 12px; }
+.inbox-calendar-actions { align-items: end; }
+.inbox-calendar-actions label { margin: 0; }
+.inbox-calendar-preview { border-inline-start: 1px solid #e7edf1; padding-inline-start: 20px; }
+.inbox-calendar-result { margin-top: 14px; padding: 12px; border-radius: 6px; background: #f3f6f8; }
+.inbox-calendar-result p { margin: 0 0 8px; }
+.inbox-calendar-result dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0 0 8px; }
+.inbox-calendar-result dd { margin: 0; }
+@media (max-width: 780px) {
+  .inbox-calendar-grid { grid-template-columns: 1fr; gap: 16px; }
+  .inbox-calendar-preview { border-inline-start: 0; padding-inline-start: 0; border-top: 1px solid #e7edf1; }
+}
 .inbox-conversation .inbox-team-badge { display: inline-block; color: #51407c; font-weight: 600; margin-bottom: 0; }
 .inbox-snooze-until { color: #51407c; margin: 0 0 10px; font-size: 13px; font-weight: 600; }
 .inbox-conversation .inbox-snooze-until { color: #51407c; margin-bottom: 0; }
