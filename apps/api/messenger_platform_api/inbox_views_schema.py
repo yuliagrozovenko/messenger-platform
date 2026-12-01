@@ -10,6 +10,7 @@ CONTACT_PROFILES = f"{SCHEMA}.contact_profiles"
 PRIORITIES = f"{SCHEMA}.conversation_priorities"
 SNOOZES = f"{SCHEMA}.conversation_snoozes"
 CONTACT_LINKS = f"{SCHEMA}.conversation_contact_links"
+MERGES = f"{SCHEMA}.conversation_merges"
 
 
 async def install(url: str, runtime_role: str) -> None:
@@ -225,5 +226,58 @@ async def install(url: str, runtime_role: str) -> None:
                     f"CREATE POLICY update_contact_link ON {CONTACT_LINKS} "
                     f"FOR UPDATE USING ({writable}) WITH CHECK ({writable})")
                 await connection.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON {CONTACT_LINKS} TO "{runtime_role}"')
+            merges_exist = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{MERGES}') IS NOT NULL")).scalar_one()
+            if not merges_exist:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {MERGES} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        id uuid NOT NULL,
+                        source_id uuid NOT NULL,
+                        target_id uuid NOT NULL,
+                        source_version bigint NOT NULL CHECK (source_version > 0),
+                        source_inbound_sequence bigint NOT NULL CHECK (source_inbound_sequence >= 0),
+                        target_version bigint NOT NULL CHECK (target_version > 0),
+                        actor_user_id uuid NOT NULL,
+                        actor_membership_id uuid NOT NULL,
+                        merged_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+                        released_at timestamptz,
+                        release_reason text,
+                        PRIMARY KEY (tenant_id, account_id, id),
+                        CHECK (source_id <> target_id),
+                        CHECK ((released_at IS NULL AND release_reason IS NULL) OR
+                            (released_at IS NOT NULL AND release_reason IS NOT NULL
+                                AND release_reason IN ('reopened', 'incoming'))),
+                        FOREIGN KEY (tenant_id, account_id, source_id)
+                            REFERENCES public.conversations (tenant_id, account_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, account_id, target_id)
+                            REFERENCES public.conversations (tenant_id, account_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, actor_membership_id, actor_user_id)
+                            REFERENCES public.memberships (tenant_id, id, user_id)
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE UNIQUE INDEX uq_live_merge_source ON {MERGES} (tenant_id, account_id, source_id)
+                    WHERE released_at IS NULL
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE INDEX ix_live_merge_target ON {MERGES} (tenant_id, account_id, target_id, merged_at, id)
+                    WHERE released_at IS NULL
+                """)
+                await connection.exec_driver_sql(f"ALTER TABLE {MERGES} ENABLE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(f"ALTER TABLE {MERGES} FORCE ROW LEVEL SECURITY")
+                scope = "tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+                writable = f"""{scope}
+                    AND account_id = NULLIF(current_setting('app.conversation_merge_account', true), '')::uuid"""
+                await connection.exec_driver_sql(f"CREATE POLICY read_merge ON {MERGES} FOR SELECT USING ({scope})")
+                await connection.exec_driver_sql(f"CREATE POLICY add_merge ON {MERGES} FOR INSERT WITH CHECK ({writable})")
+                await connection.exec_driver_sql(f"""
+                    CREATE POLICY release_merge ON {MERGES} FOR UPDATE
+                    USING ({writable} AND released_at IS NULL) WITH CHECK ({writable} AND released_at IS NOT NULL)
+                """)
+                await connection.exec_driver_sql(f'GRANT SELECT, INSERT ON {MERGES} TO "{runtime_role}"')
+                await connection.exec_driver_sql(
+                    f'GRANT UPDATE (released_at, release_reason) ON {MERGES} TO "{runtime_role}"')
     finally:
         await engine.dispose()

@@ -189,6 +189,46 @@ test('operators can see a shared priority with no edit control', async ({ page }
   await expect(page.getByRole('button', { name: 'Сохранить приоритет', exact: true })).toHaveCount(0);
 });
 
+test('a merge keeps the original history reachable and retries a lost response with the same intent', async ({ page }) => {
+  const { state } = await collaborationBackend(page, 'owner');
+  state.thread.destination = { kind: 'chat', id: 'merge-source' };
+  state.second = { ...conversation(ACCOUNT, OTHER), destination: { kind: 'chat', id: 'merge-main' } };
+  Object.assign(state.thread, { merge: { merged_into: null, has_sources: false, can_merge: true } });
+  const sourceId = state.thread.id;
+  const attempts: unknown[] = [];
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-merge-targets/${sourceId}?**`, route =>
+    route.fulfill({ json: { items: [{ id: OTHER, destination_kind: 'chat', destination_id: 'merge-main',
+      control_version: 1 }], has_more: false } }));
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-merges/${sourceId}`, async route => {
+    const body = route.request().postDataJSON();
+    attempts.push(body);
+    expect(body).toMatchObject({ target_id: OTHER, source_version: 1, source_inbound_sequence: 1, target_version: 1 });
+    Object.assign(state.thread, { status: 'resolved', merge: { merged_into: OTHER, has_sources: false, can_merge: false } });
+    Object.assign(state.second, { merge: { merged_into: null, has_sources: true, can_merge: false } });
+    if (attempts.length === 1) return route.abort();
+    return route.fulfill({ status: 201, json: { id: body.id, source_id: sourceId, target_id: OTHER, merged_at: TIME } });
+  });
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-merges/${OTHER}/sources`, route =>
+    route.fulfill({ json: { items: [{ id: sourceId, destination_kind: 'chat', destination_id: 'merge-source',
+      merged_at: TIME }], next_cursor: null } }));
+  await openInbox(page);
+  await page.getByRole('button', { name: 'Объединить с диалогом', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Основной диалог', exact: true }).selectOption(OTHER);
+  await page.getByRole('button', { name: 'Объединить', exact: true }).click();
+  const confirmation = page.getByRole('dialog', { name: 'Подтвердить объединение' });
+  await expect(confirmation).toContainText('Чат · merge-main');
+  await confirmation.getByRole('button', { name: 'Подтвердить действие', exact: true }).click();
+  await page.getByRole('button', { name: 'Повторить прежний запрос', exact: true }).click();
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toEqual(attempts[0]);
+  await expect(page.getByRole('heading', { name: 'chat:merge-main', exact: true })).toBeVisible();
+  const sources = page.getByRole('region', { name: 'Присоединённые диалоги', exact: true });
+  await expect(sources).toContainText('Чат · merge-source');
+  await sources.getByRole('button', { name: 'Открыть историю', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'chat:merge-source', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Открыть основной диалог', exact: true })).toBeVisible();
+});
+
 test('a snoozed dialog moves to the snoozed queue and can be resumed early', async ({ page }) => {
   const { state } = await collaborationBackend(page, 'owner');
   let snooze = { until: null as string | null, version: 0, can_edit: true };

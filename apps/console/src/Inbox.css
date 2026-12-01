@@ -63,6 +63,19 @@
 .inbox-snooze form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
 .inbox-snooze label { flex: 1 1 180px; margin: 0; }
 .inbox-snooze .secondary, .inbox-snooze .quiet { min-height: 38px; }
+.inbox-merge { padding: 14px 20px; border-bottom: 1px solid #e7edf1; }
+.inbox-merge-editor, .inbox-merge-actions + .inbox-merge-actions { margin-top: 12px; }
+.inbox-merge-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.inbox-merge-actions label { flex: 1 1 200px; min-width: 0; margin: 0; }
+.inbox-merge-actions > span { align-self: center; }
+.inbox-merge-sources h3 { margin: 0 0 10px; font-size: 15px; }
+.inbox-merge-sources ul { list-style: none; padding: 0; margin: 0; }
+.inbox-merge-sources li {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 10px 0; border-top: 1px solid #e7edf1; overflow-wrap: anywhere;
+}
+.inbox-merge-sources li > div { min-width: 0; }
+.inbox-merge-sources small { display: block; color: #666b80; margin-top: 4px; }
 .inbox-snooze-until { color: #51407c; margin: 0 0 10px; font-size: 13px; font-weight: 600; }
 .inbox-conversation .inbox-snooze-until { color: #51407c; margin-bottom: 0; }
 .inbox-label { display: inline-flex; border: 1px solid #d8e3e9; padding: 5px 9px; font-size: 11px; border-radius: 5px; background: #f3f6f8; color: #496371; overflow-wrap: anywhere; }

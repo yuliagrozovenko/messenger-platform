@@ -55,6 +55,11 @@ async def allocate_message_link(session, conversation, *, source="live", directi
         if direction == "inbound":
             values.update(last_inbound_live_sequence=cm.conversations.c.next_sequence + 1,
                 attention_version=cm.conversations.c.attention_version + 1)
+            if conversation["status"] == "resolved":
+                from .inbox_merges import end_merge
+                if await end_merge(session, conversation["tenant_id"], conversation["account_id"],
+                                   conversation["id"], "incoming"):
+                    values.update(status="open", control_version=cm.conversations.c.control_version + 1)
     row = (await session.execute(update(cm.conversations).where(
         cm.conversations.c.id == conversation["id"]).values(**values)
         .returning(cm.conversations))).mappings().one()
@@ -250,6 +255,7 @@ class ThreadReply(BaseModel):
 
 def router(authenticate, send):
     from .inbox_contact_history import load_contact_link
+    from .inbox_merges import merge_summary
     from .inbox_snoozes import select_snooze, snooze_installed, snooze_view
 
     routes = APIRouter()
@@ -455,6 +461,9 @@ def router(authenticate, send):
             if link is not None:
                 result["contact_link"] = link
                 contact_id = link["contact_id"]
+            merge = await merge_summary(auth, row)
+            if merge is not None:
+                result["merge"] = merge
         if contact_id:
             contact = (await auth.session.execute(select(cm.contacts).where(
                 cm.contacts.c.tenant_id == auth.tenant_id, cm.contacts.c.id == contact_id,

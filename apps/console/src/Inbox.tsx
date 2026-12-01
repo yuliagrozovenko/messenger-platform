@@ -12,6 +12,7 @@ import InboxContactLink, { parseContactLink, type ContactLink } from './InboxCon
 import InboxNotifications from './InboxNotifications';
 import InboxPriority, { parsePriority, PriorityBadge, type Priority } from './InboxPriority';
 import InboxSnooze, { parseSnooze, type Snooze } from './InboxSnooze';
+import InboxMerge, { parseMerge, type MergeSummary } from './InboxMerge';
 import InboxReplyInsert from './InboxReplyInsert';
 import InboxSavedViews, { type ViewFilters } from './InboxSavedViews';
 import { type Label, formatter, timezone, uuid, integer, record, label, text as boundedText, date as utcDate, Unconfirmed, plain } from './inboxPrivate';
@@ -42,6 +43,7 @@ type Conversation = {
   labels?: { labels_version: number; items: Label[] };
   priority?: Priority;
   snooze?: Snooze;
+  merge?: MergeSummary;
   contact?: { id: string; provider_user_id: string; identity_evidence: string; created_at?: string } | null;
   contact_link?: ContactLink;
 };
@@ -67,6 +69,11 @@ function conversationView(value: unknown, account: string): Conversation {
   if (value.attention !== undefined) value.attention = attention(value.attention);
   if (value.priority !== undefined) value.priority = parsePriority(value.priority);
   if (value.snooze !== undefined) value.snooze = parseSnooze(value.snooze);
+  if (value.merge !== undefined) {
+    const merge = parseMerge(value.merge);
+    if (merge.merged_into === value.id) throw new Unconfirmed();
+    value.merge = merge;
+  }
   if (typeof value.synthetic !== 'boolean' || typeof value.history_only !== 'boolean' || (value.last_activity_at !== null && !utcDate(value.last_activity_at))) throw new Unconfirmed();
   if (value.last_message !== undefined && value.last_message !== null) value.last_message = messageView(value.last_message);
   if (value.contact !== undefined && value.contact !== null) {
@@ -501,6 +508,11 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
         key={`${detail.id}:${detail.snooze.version}:${detail.attention.last_inbound_live_sequence}`}
         snooze={detail.snooze} lang={lang} disabled={busy || blocked}
         formatDate={date} onSave={until => saveSnooze(detail, until)} />}
+      {detail.merge && detail.attention && <InboxMerge key={`merge:${detail.id}`} lang={lang} account={account}
+        conversation={detail.id} summary={detail.merge} version={detail.control_version}
+        inboundSequence={detail.attention.last_inbound_live_sequence} request={privateRequest}
+        formatDate={date} onOpen={openPrivateThread} disabled={busy || blocked || Boolean(retry)}
+        onRefresh={() => hub.request(['list', 'thread'], 'metadata', 0)} />}
       {detail.contact_link?.can_edit && <InboxContactLink key={`link:${detail.id}`} lang={lang} account={account}
         link={detail.contact_link} request={privateRequest} disabled={busy || blocked}
         onSave={(contact, version) => saveContactLink(detail.id, contact, version)} />}
