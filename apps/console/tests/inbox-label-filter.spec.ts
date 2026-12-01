@@ -140,6 +140,44 @@ test('a routing team can be created, assigned and used to filter the Inbox', asy
   await expect.poll(() => appliedFilter).toBe(teams[0].id);
 });
 
+test('automatic routing stores the default team and personal availability separately', async ({ page }) => {
+  const { state } = await collaborationBackend(page, 'owner');
+  const team = '77777777-7777-4777-8777-777777777779';
+  const path = `**/v1/accounts/${ACCOUNT}/inbox-auto-routing`;
+  let settings = { enabled: false, default_team_id: null as string | null, version: 0 };
+  let availability = { capacity: 5, occupied: 1, available_until: null as string | null, version: 0 };
+  await page.route('**/v1/conversations?**', route =>
+    route.fulfill({ json: { items: [state.thread], next_cursor: null, teams_available: true } }));
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-teams`, route => route.fulfill({ json: {
+    items: [{ id: team, name: 'Доставка', archived: false, version: 1, mine: true, member_ids: [] }],
+    next_cursor: null, can_manage: true,
+  } }));
+  await page.route(path, route => route.fulfill({ json: { settings, availability, can_manage: true } }));
+  await page.route(path + '/settings', route => {
+    expect(route.request().postDataJSON()).toEqual({ enabled: true, default_team_id: team, expected_version: 0 });
+    settings = { enabled: true, default_team_id: team, version: 1 };
+    return route.fulfill({ json: settings });
+  });
+  await page.route(path + '/availability', route => {
+    expect(route.request().postDataJSON()).toEqual({ available: true, capacity: 2, expected_version: 0 });
+    availability = { capacity: 2, occupied: 1, available_until: new Date(Date.now() + 28_800_000).toISOString(), version: 1 };
+    return route.fulfill({ json: availability });
+  });
+  await openInbox(page, false);
+  await page.getByRole('button', { name: 'Автоназначение', exact: true }).click();
+  const rules = page.getByRole('region', { name: 'Правило аккаунта', exact: true });
+  await rules.getByRole('checkbox', { name: 'Автоназначать новые входящие', exact: true }).check();
+  await rules.getByRole('combobox', { name: 'Команда по умолчанию', exact: true }).selectOption(team);
+  await rules.getByRole('button', { name: 'Сохранить правило', exact: true }).click();
+  await expect(rules).toContainText('Автоназначение включено');
+  const personal = page.getByRole('region', { name: 'Доступность оператора', exact: true });
+  await personal.getByRole('checkbox', { name: 'Доступен на 8 часов', exact: true }).check();
+  await personal.getByRole('spinbutton', { name: 'Лимит открытых диалогов', exact: true }).fill('2');
+  await personal.getByRole('button', { name: 'Сохранить доступность', exact: true }).click();
+  await expect(personal).toContainText('1 / 2');
+  await expect(personal).toContainText('Доступен до');
+});
+
 test('contact card appears for an authorized detail and clears on account change', async ({ page }) => {
   const { state } = await collaborationBackend(page, 'operator');
   Object.assign(state.thread, {

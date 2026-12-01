@@ -90,6 +90,11 @@
 .inbox-routing-teams li > span { color: #51407c; }
 .inbox-routing-teams form { margin-top: 12px; }
 .inbox-routing-roster { display: grid; gap: 7px; margin: 12px 0; border: 1px solid #e2e3ed; border-radius: 6px; }
+.inbox-auto-routing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 18px; }
+.inbox-auto-routing-grid > section { min-width: 0; }
+.inbox-auto-routing h4 { margin: 0 0 8px; }
+.inbox-auto-routing p { margin: 8px 0; }
+.inbox-auto-routing form label { margin-bottom: 12px; }
 .inbox-conversation .inbox-team-badge { display: inline-block; color: #51407c; font-weight: 600; margin-bottom: 0; }
 .inbox-snooze-until { color: #51407c; margin: 0 0 10px; font-size: 13px; font-weight: 600; }
 .inbox-conversation .inbox-snooze-until { color: #51407c; margin-bottom: 0; }

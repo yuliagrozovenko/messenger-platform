@@ -64,6 +64,9 @@ async def allocate_message_link(session, conversation, *, source="live", directi
     row = (await session.execute(update(cm.conversations).where(
         cm.conversations.c.id == conversation["id"]).values(**values)
         .returning(cm.conversations))).mappings().one()
+    if source == "live" and direction == "inbound":
+        from .inbox_auto_routing import route_live_incoming
+        await route_live_incoming(session, row)
     return {"conversation_id": row["id"], "conversation_sequence": row["next_sequence"],
         "reply_covers_incoming_sequence": row["last_inbound_live_sequence"]
             if direction == "outbound" and source == "live" else None}

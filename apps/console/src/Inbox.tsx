@@ -15,6 +15,7 @@ import InboxSnooze, { parseSnooze, type Snooze } from './InboxSnooze';
 import InboxMerge, { parseMerge, type MergeSummary } from './InboxMerge';
 import InboxTransfer, { parseTransfer, type TransferSummary } from './InboxTransfer';
 import { InboxTeamAssignment, InboxTeamsPanel, parseTeamAssignment, teamLabel, useRoutingTeams, type TeamAssignment } from './InboxTeams';
+import InboxAutoRouting from './InboxAutoRouting';
 import InboxReplyInsert from './InboxReplyInsert';
 import InboxSavedViews, { type ViewFilters } from './InboxSavedViews';
 import { type Label, formatter, timezone, uuid, integer, record, label, text as boundedText, date as utcDate, Unconfirmed, plain } from './inboxPrivate';
@@ -136,6 +137,7 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
   const [teamId, setTeamId] = useState('');
   const [teamsAvailable, setTeamsAvailable] = useState(false);
   const [teamsOpen, setTeamsOpen] = useState(false);
+  const [autoRoutingOpen, setAutoRoutingOpen] = useState(false);
   const [savedViewsOpen, setSavedViewsOpen] = useState(false);
   const [favoritesOpen, setFavoritesOpen] = useState(false);
   const [rows, setRows] = useState<Conversation[]>([]);
@@ -548,8 +550,12 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
       </label>
       <button className="secondary" type="button" aria-expanded={teamsOpen}
         onClick={() => setTeamsOpen(value => !value)}>{t('Команды маршрутизации', 'Routing teams')}</button>
+      <button className="secondary" type="button" aria-expanded={autoRoutingOpen}
+        onClick={() => setAutoRoutingOpen(value => !value)}>{t('Автоназначение', 'Automatic assignment')}</button>
     </div>}
     {teamsAvailable && teamsOpen && !blocked && <InboxTeamsPanel lang={lang} account={account} request={accountRequest} teams={teams} />}
+    {teamsAvailable && autoRoutingOpen && !blocked && <InboxAutoRouting lang={lang} account={account}
+      request={accountRequest} teams={teams.directory?.items ?? []} formatDate={date} />}
     <div className="inbox-sort">
       <label>{t('Сортировка диалогов', 'Sort conversations')}
         <select aria-label={t('Сортировка диалогов', 'Sort conversations')} value={sort} disabled={!account || blocked || busy || Boolean(retry)}

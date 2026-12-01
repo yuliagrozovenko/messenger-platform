@@ -15,6 +15,8 @@ TRANSFERS = f"{SCHEMA}.conversation_transfers"
 TEAMS = f"{SCHEMA}.routing_teams"
 TEAM_MEMBERS = f"{SCHEMA}.routing_team_members"
 TEAM_ASSIGNMENTS = f"{SCHEMA}.conversation_team_assignments"
+ROUTING_SETTINGS = f"{SCHEMA}.routing_settings"
+ROUTING_OPERATORS = f"{SCHEMA}.routing_operators"
 
 
 async def install(url: str, runtime_role: str) -> None:
@@ -422,5 +424,55 @@ async def install(url: str, runtime_role: str) -> None:
                     ADD FOREIGN KEY (tenant_id, account_id, team_id)
                         REFERENCES {TEAMS} (tenant_id, account_id, id) ON DELETE SET NULL (team_id)
                 """)
+            routing_exists = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{ROUTING_SETTINGS}') IS NOT NULL")).scalar_one()
+            if not routing_exists:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {ROUTING_SETTINGS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        enabled boolean NOT NULL,
+                        default_team_id uuid,
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        PRIMARY KEY (tenant_id, account_id),
+                        FOREIGN KEY (tenant_id, account_id)
+                            REFERENCES public.messenger_accounts (tenant_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, account_id, default_team_id)
+                            REFERENCES {TEAMS} (tenant_id, account_id, id) ON DELETE SET NULL (default_team_id)
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {ROUTING_OPERATORS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        membership_id uuid NOT NULL,
+                        membership_generation bigint NOT NULL CHECK (membership_generation > 0),
+                        available_until timestamptz,
+                        capacity integer NOT NULL CHECK (capacity BETWEEN 1 AND 100),
+                        last_assigned_at timestamptz,
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        PRIMARY KEY (tenant_id, account_id, membership_id, membership_generation),
+                        FOREIGN KEY (tenant_id, account_id)
+                            REFERENCES public.messenger_accounts (tenant_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, membership_id)
+                            REFERENCES public.memberships (tenant_id, id) ON DELETE CASCADE
+                    )
+                """)
+                tenant = "tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+                account_scope = f"""{tenant}
+                    AND account_id = NULLIF(current_setting('app.routing_team_account', true), '')::uuid"""
+                member_scope = f"""{account_scope}
+                    AND membership_id = NULLIF(current_setting('app.routing_operator_member', true), '')::uuid
+                    AND membership_generation =
+                        NULLIF(current_setting('app.routing_operator_generation', true), '')::bigint"""
+                for resource, writable in ((ROUTING_SETTINGS, account_scope), (ROUTING_OPERATORS, member_scope)):
+                    await connection.exec_driver_sql(f"ALTER TABLE {resource} ENABLE ROW LEVEL SECURITY")
+                    await connection.exec_driver_sql(f"ALTER TABLE {resource} FORCE ROW LEVEL SECURITY")
+                    await connection.exec_driver_sql(f"CREATE POLICY routing_read ON {resource} FOR SELECT USING ({tenant})")
+                    await connection.exec_driver_sql(
+                        f"CREATE POLICY routing_add ON {resource} FOR INSERT WITH CHECK ({writable})")
+                    await connection.exec_driver_sql(f"CREATE POLICY routing_update ON {resource} FOR UPDATE "
+                                                    f"USING ({writable}) WITH CHECK ({writable})")
+                    await connection.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON {resource} TO "{runtime_role}"')
     finally:
         await engine.dispose()
