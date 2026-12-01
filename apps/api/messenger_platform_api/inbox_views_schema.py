@@ -7,6 +7,7 @@ SCHEMA = "messenger_inbox_views"
 TABLE = f"{SCHEMA}.saved_views"
 FAVORITES = f"{SCHEMA}.favorites"
 CONTACT_PROFILES = f"{SCHEMA}.contact_profiles"
+PRIORITIES = f"{SCHEMA}.conversation_priorities"
 
 
 async def install(url: str, runtime_role: str) -> None:
@@ -126,5 +127,32 @@ async def install(url: str, runtime_role: str) -> None:
                     CHECK (CASE WHEN jsonb_typeof(attributes) = 'array'
                         THEN jsonb_array_length(attributes) <= 8 ELSE false END)
                 """)
+            priorities_exist = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{PRIORITIES}') IS NOT NULL")).scalar_one()
+            if not priorities_exist:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {PRIORITIES} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        conversation_id uuid NOT NULL,
+                        priority text NOT NULL CHECK (priority IN ('low', 'normal', 'high', 'urgent')),
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        PRIMARY KEY (tenant_id, account_id, conversation_id),
+                        FOREIGN KEY (tenant_id, account_id, conversation_id)
+                            REFERENCES public.conversations (tenant_id, account_id, id) ON DELETE CASCADE
+                    )
+                """)
+                await connection.exec_driver_sql(f"ALTER TABLE {PRIORITIES} ENABLE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(f"ALTER TABLE {PRIORITIES} FORCE ROW LEVEL SECURITY")
+                scope = "tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+                writable = f"""{scope}
+                    AND account_id = NULLIF(current_setting('app.conversation_priority_account', true), '')::uuid"""
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY read_priority ON {PRIORITIES} FOR SELECT USING ({scope})")
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY add_priority ON {PRIORITIES} FOR INSERT WITH CHECK ({writable})")
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY update_priority ON {PRIORITIES} FOR UPDATE USING ({writable}) WITH CHECK ({writable})")
+                await connection.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON {PRIORITIES} TO "{runtime_role}"')
     finally:
         await engine.dispose()

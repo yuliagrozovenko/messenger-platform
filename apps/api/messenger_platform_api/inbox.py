@@ -264,7 +264,11 @@ def router(authenticate, send):
         result = conversation_view(row, auth)
         if auth.key_id is None and "inbox:read" in auth.actions:
             from .inbox_attention import private_conversation_fields
+            from .inbox_priorities import priorities_for_conversations
             result.update(await private_conversation_fields(auth, row))
+            priorities = await priorities_for_conversations(auth, [row])
+            if row["id"] in priorities:
+                result["priority"] = priorities[row["id"]]
         if row["last_live_sequence"]:
             latest = (await auth.session.execute(select(m.messages).where(
                 m.messages.c.conversation_id == row["id"],
@@ -284,14 +288,19 @@ def router(authenticate, send):
                 tuple_(m.messages.c.conversation_id, m.messages.c.conversation_sequence).in_(links)))).mappings()
             latest = {row["conversation_id"]: message_view(row) for row in messages}
         private = {}
+        priorities = {}
         if auth.key_id is None and "inbox:read" in auth.actions:
             from .inbox_attention import private_conversation_page_fields
+            from .inbox_priorities import priorities_for_conversations
             private = await private_conversation_page_fields(auth, rows)
+            priorities = await priorities_for_conversations(auth, rows)
         result = []
         for row in rows:
             item = {**conversation_view(row, auth), **private.get(row["id"], {})}
             if row["id"] in latest:
                 item["last_message"] = latest[row["id"]]
+            if row["id"] in priorities:
+                item["priority"] = priorities[row["id"]]
             result.append((row, item))
         return result
 

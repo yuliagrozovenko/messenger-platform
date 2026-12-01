@@ -49,6 +49,16 @@
 .inbox-attention, .inbox-label-badges, .inbox-label-options { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
 .inbox-attention > span { display: inline-block; padding: 4px 7px; background: #fff3db; color: #795519; font-size: 10px; border-radius: 4px; }
 .inbox-attention p { flex-basis: 100%; }
+.inbox-priority { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; padding: 14px 20px; border-bottom: 1px solid #e7edf1; }
+.inbox-priority label { flex: 1 1 160px; margin: 0; }
+.inbox-priority .feedback { flex-basis: 100%; margin: 0; }
+.inbox-priority .secondary { min-height: 38px; }
+.inbox-priority-badge, .inbox-conversation .inbox-priority-badge {
+  display: inline-block; padding: 4px 7px; background: #eaf0f6; color: #355060;
+  font-size: 11px; border-radius: 4px; margin: 5px 0 0;
+}
+.inbox-priority-badge.priority-high, .inbox-conversation .inbox-priority-badge.priority-high { background: #fff3db; color: #795519; }
+.inbox-priority-badge.priority-urgent, .inbox-conversation .inbox-priority-badge.priority-urgent { background: #fae7e9; color: #842e38; }
 .inbox-label { display: inline-flex; border: 1px solid #d8e3e9; padding: 5px 9px; font-size: 11px; border-radius: 5px; background: #f3f6f8; color: #496371; overflow-wrap: anywhere; }
 .inbox-label.color-red { background: #fff0ed; border-color: #efc9c4; }
 .inbox-label.color-orange { background: #fff2e4; border-color: #edd6b6; }

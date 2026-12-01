@@ -88,6 +88,62 @@ test('contact card appears for an authorized detail and clears on account change
   await expect(page.getByText('contact-fixture', { exact: true })).toHaveCount(0);
 });
 
+test('a manager can save the shared priority and see the updated badge in the queue', async ({ page }) => {
+  const { state } = await collaborationBackend(page, 'owner');
+  Object.assign(state.thread, { priority: { value: 'normal', version: 0, can_edit: true } });
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-priorities/${state.thread.id}`, async route => {
+    expect(route.request().method()).toBe('PUT');
+    expect(route.request().postDataJSON()).toEqual({ priority: 'urgent', expected_version: 0 });
+    const priority = { value: 'urgent', version: 1, can_edit: true };
+    Object.assign(state.thread, { priority });
+    return route.fulfill({ json: { conversation_id: state.thread.id, ...priority } });
+  });
+  await openInbox(page);
+  const select = page.getByRole('combobox', { name: 'Приоритет диалога', exact: true });
+  await expect(select).toHaveValue('normal');
+  await select.selectOption('urgent');
+  await page.getByRole('button', { name: 'Сохранить приоритет', exact: true }).click();
+  await expect(page.locator('.inbox-conversation')).toContainText('Приоритет: Срочный');
+  await expect(select).toHaveValue('urgent');
+  await expect(page.getByRole('button', { name: 'Сохранить приоритет', exact: true })).toBeDisabled();
+});
+
+test('a concurrent priority edit refreshes the form before the manager tries again', async ({ page }) => {
+  const { state } = await collaborationBackend(page, 'owner');
+  Object.assign(state.thread, { priority: { value: 'normal', version: 0, can_edit: true } });
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-priorities/${state.thread.id}`, async route => {
+    const body = route.request().postDataJSON();
+    if (body.expected_version === 0) {
+      Object.assign(state.thread, { priority: { value: 'high', version: 1, can_edit: true } });
+      return route.fulfill({ status: 409, json: { error: { code: 'priority_version_conflict' } } });
+    }
+    expect(body).toEqual({ priority: 'urgent', expected_version: 1 });
+    const priority = { value: 'urgent', version: 2, can_edit: true };
+    Object.assign(state.thread, { priority });
+    return route.fulfill({ json: { conversation_id: state.thread.id, ...priority } });
+  });
+  await openInbox(page);
+  const select = page.getByRole('combobox', { name: 'Приоритет диалога', exact: true });
+  const save = page.getByRole('button', { name: 'Сохранить приоритет', exact: true });
+  await select.selectOption('urgent');
+  await save.click();
+  await expect(page.getByRole('alert')).toContainText('Приоритет изменился');
+  await expect(select).toHaveValue('high');
+  await expect(save).toBeDisabled();
+  await select.selectOption('urgent');
+  await save.click();
+  await expect(page.locator('.inbox-conversation')).toContainText('Приоритет: Срочный');
+});
+
+test('operators can see a shared priority with no edit control', async ({ page }) => {
+  const { state } = await collaborationBackend(page, 'operator');
+  Object.assign(state.thread, { priority: { value: 'high', version: 1, can_edit: false } });
+  await openInbox(page);
+  await expect(page.locator('.inbox-conversation')).toContainText('Приоритет: Высокий');
+  await expect(page.getByRole('region', { name: 'Переписка диалога' })).toContainText('Приоритет: Высокий');
+  await expect(page.getByRole('button', { name: 'Сохранить приоритет', exact: true })).toHaveCount(0);
+});
+
 test('saved views load, save current filters and restore them on demand', async ({ page }) => {
   const { state } = await collaborationBackend(page, 'owner');
   const views: Record<string, unknown>[] = [];

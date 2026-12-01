@@ -49,7 +49,7 @@ Jobs profile `worker` запускается только после explicit bo
 Containers read-only/cap_drop/no-new-privileges где применимо, application uid10001.
 Нужны проверка image tags/digests, сборка и полный docker smoke в среде с Docker; здесь его нет.
 
-### Хранилище сохранённых представлений Inbox
+### Хранилище настроек и приоритетов Inbox
 
 Обычный запуск модуля `messenger_platform_api.migrate` без флагов
 устанавливает хранилище после основной миграции. Для существующей базы с
@@ -60,6 +60,7 @@ Containers read-only/cap_drop/no-new-privileges где применимо, appli
 python -m messenger_platform_api.migrate --inbox-views
 ```
 
-Команда повторяема. Она создаёт отдельную схему PostgreSQL
-`messenger_inbox_views` и оставляет текущую ревизию Alembic. При выборочном
-дампе добавьте эту схему. Полный `pg_dump` включает её вместе с основной базой.
+Команда повторяема. Она поддерживает схему PostgreSQL `messenger_inbox_views`
+с сохранёнными представлениями, избранным, профилями контактов и приоритетами
+диалогов. Текущая ревизия Alembic сохраняется. При выборочном дампе добавьте
+эту схему. Полный `pg_dump` включает её вместе с основной базой.
