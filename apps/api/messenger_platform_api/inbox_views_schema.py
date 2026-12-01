@@ -11,6 +11,7 @@ PRIORITIES = f"{SCHEMA}.conversation_priorities"
 SNOOZES = f"{SCHEMA}.conversation_snoozes"
 CONTACT_LINKS = f"{SCHEMA}.conversation_contact_links"
 MERGES = f"{SCHEMA}.conversation_merges"
+TRANSFERS = f"{SCHEMA}.conversation_transfers"
 
 
 async def install(url: str, runtime_role: str) -> None:
@@ -279,5 +280,63 @@ async def install(url: str, runtime_role: str) -> None:
                 await connection.exec_driver_sql(f'GRANT SELECT, INSERT ON {MERGES} TO "{runtime_role}"')
                 await connection.exec_driver_sql(
                     f'GRANT UPDATE (released_at, release_reason) ON {MERGES} TO "{runtime_role}"')
+            transfers_exist = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{TRANSFERS}') IS NOT NULL")).scalar_one()
+            if not transfers_exist:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {TRANSFERS} (
+                        tenant_id uuid NOT NULL,
+                        source_account_id uuid NOT NULL,
+                        id uuid NOT NULL,
+                        source_id uuid NOT NULL,
+                        target_account_id uuid NOT NULL,
+                        target_id uuid NOT NULL,
+                        source_version bigint NOT NULL CHECK (source_version > 0),
+                        source_inbound_sequence bigint NOT NULL CHECK (source_inbound_sequence >= 0),
+                        target_version bigint NOT NULL CHECK (target_version > 0),
+                        actor_user_id uuid NOT NULL,
+                        actor_membership_id uuid NOT NULL,
+                        transferred_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+                        released_at timestamptz,
+                        release_reason text,
+                        PRIMARY KEY (tenant_id, source_account_id, id),
+                        CHECK (source_account_id <> target_account_id),
+                        CHECK ((released_at IS NULL AND release_reason IS NULL) OR
+                            (released_at IS NOT NULL AND release_reason IS NOT NULL
+                                AND release_reason IN ('reopened', 'incoming'))),
+                        FOREIGN KEY (tenant_id, source_account_id, source_id)
+                            REFERENCES public.conversations (tenant_id, account_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, target_account_id, target_id)
+                            REFERENCES public.conversations (tenant_id, account_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, actor_membership_id, actor_user_id)
+                            REFERENCES public.memberships (tenant_id, id, user_id)
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE UNIQUE INDEX uq_live_transfer_source ON {TRANSFERS} (tenant_id, source_account_id, source_id)
+                    WHERE released_at IS NULL
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE INDEX ix_live_transfer_target ON {TRANSFERS} (tenant_id, target_account_id, target_id)
+                    WHERE released_at IS NULL
+                """)
+                await connection.exec_driver_sql(f"ALTER TABLE {TRANSFERS} ENABLE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(f"ALTER TABLE {TRANSFERS} FORCE ROW LEVEL SECURITY")
+                scope = "tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+                writable = f"""{scope}
+                    AND source_account_id = NULLIF(current_setting('app.conversation_transfer_source', true), '')::uuid"""
+                target_scope = """target_account_id =
+                    NULLIF(current_setting('app.conversation_transfer_target', true), '')::uuid"""
+                await connection.exec_driver_sql(f"CREATE POLICY read_transfer ON {TRANSFERS} FOR SELECT USING ({scope})")
+                await connection.exec_driver_sql(f"""
+                    CREATE POLICY add_transfer ON {TRANSFERS} FOR INSERT WITH CHECK ({writable} AND {target_scope})
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE POLICY release_transfer ON {TRANSFERS} FOR UPDATE
+                    USING ({writable} AND released_at IS NULL) WITH CHECK ({writable} AND released_at IS NOT NULL)
+                """)
+                await connection.exec_driver_sql(f'GRANT SELECT, INSERT ON {TRANSFERS} TO "{runtime_role}"')
+                await connection.exec_driver_sql(
+                    f'GRANT UPDATE (released_at, release_reason) ON {TRANSFERS} TO "{runtime_role}"')
     finally:
         await engine.dispose()

@@ -11,7 +11,7 @@ from . import conversation_models as cm
 from .inbox import decode_cursor, encode_cursor, read_deadlines
 from .inbox_catalog import catalog_read_scope, fingerprint
 from .inbox_collaboration_core import finish_change, mutation_context, prepare_private_refresh
-from .inbox_snoozes import clear_on_resolve
+from .inbox_snoozes import clear_snooze
 from .inbox_views_schema import MERGES
 from .management import record
 
@@ -106,6 +106,22 @@ def _receipt(row):
     return {name: row[name] for name in ("id", "source_id", "target_id", "merged_at")}
 
 
+async def find_targets(auth, account_id, source_id, synthetic, q):
+    if "\0" in q:
+        raise HTTPException(422, "invalid_conversation_query")
+    prefix = q.strip().replace("/", "//").replace("%", "/%").replace("_", "/_") + "%"
+    rows = (await auth.session.execute(text("""
+        SELECT id, destination_kind, destination_id, control_version
+        FROM public.conversations
+        WHERE tenant_id=:tenant AND account_id=:account AND id<>:source AND status='open'
+            AND synthetic=:synthetic AND destination_id LIKE :prefix ESCAPE '/'
+        ORDER BY coalesce(last_activity_at, created_at) DESC, id DESC
+        LIMIT 21
+    """), {"tenant": auth.tenant_id, "account": account_id, "source": source_id,
+           "synthetic": synthetic, "prefix": prefix})).mappings().all()
+    return {"items": rows[:20], "has_more": len(rows) > 20}
+
+
 def router(authenticate):
     routes = APIRouter(prefix="/v1/accounts/{account_id}", tags=["Inbox conversation merges"])
 
@@ -116,20 +132,9 @@ def router(authenticate):
         source = (await auth.session.execute(_conversation(auth.tenant_id, account_id, source_id))).mappings().first()
         if source is None:
             raise HTTPException(404, "not_found")
-        if "\0" in q:
-            raise HTTPException(422, "invalid_merge_query")
-        prefix = q.strip().replace("/", "//").replace("%", "/%").replace("_", "/_") + "%"
-        rows = (await auth.session.execute(text("""
-            SELECT id, destination_kind, destination_id, control_version
-            FROM public.conversations
-            WHERE tenant_id=:tenant AND account_id=:account AND id<>:source AND status='open'
-                AND synthetic=:synthetic AND destination_id LIKE :prefix ESCAPE '/'
-            ORDER BY coalesce(last_activity_at, created_at) DESC, id DESC
-            LIMIT 21
-        """), {"tenant": auth.tenant_id, "account": account_id, "source": source_id,
-               "synthetic": source["synthetic"], "prefix": prefix})).mappings().all()
+        result = await find_targets(auth, account_id, source_id, source["synthetic"], q)
         await read_deadlines(auth, request, key, member)
-        return {"items": rows[:20], "has_more": len(rows) > 20}
+        return result
 
     @routes.get("/inbox-merges/{conversation_id}/sources", response_model=MergeSources)
     async def sources(account_id: UUID, conversation_id: UUID, request: Request,
@@ -197,7 +202,9 @@ def router(authenticate):
             if target["status"] != "open" or target["synthetic"] != ctx.synthetic:
                 raise HTTPException(409, "merge_target_unavailable")
             links = await _active_links(ctx.session, ctx.tenant_id, account_id, source_id)
-            if links["merged_into"] is not None or links["has_sources"]:
+            from .inbox_transfers import transfer_active
+            if (links["merged_into"] is not None or links["has_sources"]
+                    or await transfer_active(ctx.session, ctx.tenant_id, account_id, source_id)):
                 raise HTTPException(409, "merge_source_unavailable")
 
             await prepare_private_refresh(ctx, ("list", "thread", "attention", "presence"))
@@ -212,7 +219,7 @@ def router(authenticate):
             await ctx.session.execute(update(cm.conversations).where(cm.conversations.c.tenant_id == ctx.tenant_id,
                 cm.conversations.c.account_id == account_id, cm.conversations.c.id == source_id)
                 .values(status="resolved", control_version=body.source_version + 1))
-            await clear_on_resolve(ctx.session, ctx.tenant_id, account_id, source_id)
+            await clear_snooze(ctx.session, ctx.tenant_id, account_id, source_id)
             await record(auth, "conversation.merged", source_id)
             await finish_change(ctx)
             return _receipt(receipt)

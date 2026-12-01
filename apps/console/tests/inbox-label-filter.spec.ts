@@ -260,6 +260,46 @@ test('a snoozed dialog moves to the snoozed queue and can be resumed early', asy
   expect(snooze).toMatchObject({ version: 2, until: null });
 });
 
+test('a confirmed transfer opens the destination account and offers an authorized return to the original', async ({ page }) => {
+  const { state } = await collaborationBackend(page, 'owner');
+  Object.assign(state.thread, { transfer: { sent: false, received: false, has_visible_sources: false,
+    target: null, can_transfer: true } });
+  const original = state.thread.id;
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-transfer-targets/${original}?**`, route => {
+    expect(new URL(route.request().url()).searchParams.get('target_account_id')).toBe(SECOND);
+    return route.fulfill({ json: { items: [{ id: OTHER, destination_kind: 'chat', destination_id: 'target',
+      control_version: 1 }], has_more: false } });
+  });
+  state.second.destination = { kind: 'chat', id: 'target' };
+  await page.route(`**/v1/accounts/${ACCOUNT}/inbox-transfers/${original}`, route => {
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({ target_account_id: SECOND, target_id: OTHER, source_version: 1,
+      source_inbound_sequence: 1, target_version: 1 });
+    Object.assign(state.thread, { status: 'resolved', transfer: { sent: true, received: false, has_visible_sources: false,
+      target: { account_id: SECOND, id: OTHER }, can_transfer: false } });
+    Object.assign(state.second, { transfer_received: true, transfer: { sent: false, received: true,
+      has_visible_sources: true, target: null, can_transfer: true } });
+    return route.fulfill({ status: 201, json: { id: body.id, source_id: original, target_account_id: SECOND,
+      target_id: OTHER, transferred_at: TIME } });
+  });
+  await page.route(`**/v1/accounts/${SECOND}/inbox-transfers/${OTHER}/sources`, route =>
+    route.fulfill({ json: { items: [{ account_id: ACCOUNT, id: original }], next_cursor: null } }));
+  await openInbox(page);
+  await page.getByRole('button', { name: 'Передать в другой аккаунт', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Целевой аккаунт', exact: true }).selectOption(SECOND);
+  await page.getByRole('combobox', { name: 'Целевой диалог', exact: true }).selectOption(OTHER);
+  await page.getByRole('button', { name: 'Передать диалог', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Подтвердить передачу' })
+    .getByRole('button', { name: 'Подтвердить действие', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Аккаунт inbox', exact: true })).toHaveValue(SECOND);
+  await expect(page.getByRole('heading', { name: 'chat:target', exact: true })).toBeVisible();
+  await expect(page.locator('.inbox-conversation')).toContainText('Передано из другого аккаунта');
+  await page.getByRole('button', { name: 'Показать исходные диалоги', exact: true }).click();
+  await page.getByRole('button', { name: 'Открыть исходный диалог · First account', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Аккаунт inbox', exact: true })).toHaveValue(ACCOUNT);
+  await expect(page.getByRole('button', { name: 'Открыть целевой диалог', exact: true })).toBeVisible();
+});
+
 test('saved views load, save current filters and restore them on demand', async ({ page }) => {
   const { state } = await collaborationBackend(page, 'owner');
   const views: Record<string, unknown>[] = [];

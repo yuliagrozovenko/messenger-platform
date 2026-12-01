@@ -212,11 +212,13 @@ class ConversationControlService:
             await session.execute(update(cm.conversations).where(cm.conversations.c.id == conversation_id)
                 .values(**values))
             if values.get("status") == "resolved":
-                from .inbox_snoozes import clear_on_resolve
-                await clear_on_resolve(session, auth.tenant_id, account_id, conversation_id)
+                from .inbox_snoozes import clear_snooze
+                await clear_snooze(session, auth.tenant_id, account_id, conversation_id)
             if values.get("status") == "open":
                 from .inbox_merges import end_merge
+                from .inbox_transfers import end_transfer
                 await end_merge(session, auth.tenant_id, account_id, conversation_id, "reopened")
+                await end_transfer(session, auth.tenant_id, account_id, conversation_id, "reopened")
             await session.execute(insert(cm.changes).values(id=uuid4(), tenant_id=auth.tenant_id,
                 account_id=account_id, conversation_id=conversation_id, control_version=result["control_version"],
                 actor_user_id=actor.user_id, actor_membership_id=actor.membership_id, actor_session_id=actor.session_id,

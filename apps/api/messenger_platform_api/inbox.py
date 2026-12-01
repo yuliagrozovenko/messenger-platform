@@ -57,8 +57,9 @@ async def allocate_message_link(session, conversation, *, source="live", directi
                 attention_version=cm.conversations.c.attention_version + 1)
             if conversation["status"] == "resolved":
                 from .inbox_merges import end_merge
-                if await end_merge(session, conversation["tenant_id"], conversation["account_id"],
-                                   conversation["id"], "incoming"):
+                from .inbox_transfers import end_transfer
+                scope = (session, conversation["tenant_id"], conversation["account_id"], conversation["id"], "incoming")
+                if await end_merge(*scope) or await end_transfer(*scope):
                     values.update(status="open", control_version=cm.conversations.c.control_version + 1)
     row = (await session.execute(update(cm.conversations).where(
         cm.conversations.c.id == conversation["id"]).values(**values)
@@ -257,6 +258,7 @@ def router(authenticate, send):
     from .inbox_contact_history import load_contact_link
     from .inbox_merges import merge_summary
     from .inbox_snoozes import select_snooze, snooze_installed, snooze_view
+    from .inbox_transfers import received_transfer, transfer_summary, transfers_installed
 
     routes = APIRouter()
 
@@ -315,6 +317,8 @@ def router(authenticate, send):
                 item["priority"] = priorities[row["id"]]
             if "snooze_version" in row:
                 item["snooze"] = snooze_view(auth, row)
+            if "transfer_received" in row:
+                item["transfer_received"] = row["transfer_received"]
             result.append((row, item))
         return result
 
@@ -358,7 +362,12 @@ def router(authenticate, send):
             query = query.where(cm.conversations.c.account_id == account_id)
         if status is not None:
             query = query.where(cm.conversations.c.status == status)
+        eligible_activity = cm.conversations.c.last_live_sequence > 0
         if auth.key_id is None:
+            if await transfers_installed(auth.session):
+                transfer_flag = received_transfer()
+                query = query.add_columns(transfer_flag.label("transfer_received"))
+                eligible_activity = or_(eligible_activity, transfer_flag)
             if await snooze_installed(auth.session):
                 query, until = select_snooze(query)
                 query = query.where(until.is_not(None) if snoozed else until.is_(None))
@@ -418,7 +427,7 @@ def router(authenticate, send):
             query = query.where(cm.conversations.c.assignee_membership_id == auth.membership_id)
         elif queue == "unassigned":
             query = query.where(cm.conversations.c.assignee_membership_id.is_(None),
-                cm.conversations.c.last_live_sequence > 0)
+                eligible_activity)
         activity = func.coalesce(cm.conversations.c.last_activity_at, cm.conversations.c.created_at)
         position = tuple_(activity, cm.conversations.c.id)
         oldest_first = sort == "oldest"
@@ -462,7 +471,12 @@ def router(authenticate, send):
                 result["contact_link"] = link
                 contact_id = link["contact_id"]
             merge = await merge_summary(auth, row)
+            transfer = await transfer_summary(auth, row)
+            if transfer is not None:
+                result["transfer"] = transfer
             if merge is not None:
+                if transfer and transfer["sent"]:
+                    merge["can_merge"] = False
                 result["merge"] = merge
         if contact_id:
             contact = (await auth.session.execute(select(cm.contacts).where(

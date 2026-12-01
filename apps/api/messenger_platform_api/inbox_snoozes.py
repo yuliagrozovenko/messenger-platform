@@ -78,7 +78,7 @@ async def _write_scope(session, account_id):
                           {"account": str(account_id)})
 
 
-async def clear_on_resolve(session, tenant_id, account_id, conversation_id):
+async def clear_snooze(session, tenant_id, account_id, conversation_id):
     if not await snooze_installed(session):
         return
     await _write_scope(session, account_id)

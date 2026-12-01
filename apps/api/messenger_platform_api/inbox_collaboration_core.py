@@ -73,6 +73,7 @@ class MutationContext:
     targets: dict
     now: object
     synthetic: bool
+    accounts: dict = field(default_factory=dict)
     key: object = None
     subscription: object = None
     period: object = None
@@ -90,14 +91,18 @@ class MutationContext:
 
 @asynccontextmanager
 async def mutation_context(auth, request, account_id, *, conversation_id=None,
-        object_table=None, object_id=None, action="inbox:write", target_ids=()):
+        object_table=None, object_id=None, action="inbox:write", target_ids=(), other_account_ids=()):
     require_cookie(auth)
-    auth.require(action, account_id)
-    account = (await auth.session.execute(select(m.accounts).where(
-        m.accounts.c.tenant_id == auth.tenant_id, m.accounts.c.id == account_id)
-        .with_for_update(key_share=True))).mappings().first()
-    if account is None or account["status"] in ("deleting", "deleted"):
+    account_ids = {account_id, *other_account_ids}
+    for identifier in account_ids:
+        auth.require(action, identifier)
+    rows = (await auth.session.execute(select(m.accounts).where(
+        m.accounts.c.tenant_id == auth.tenant_id, m.accounts.c.id.in_(account_ids))
+        .order_by(m.accounts.c.id).with_for_update(key_share=True))).mappings().all()
+    accounts = {row["id"]: row for row in rows if row["status"] not in ("deleting", "deleted")}
+    if accounts.keys() != account_ids:
         raise HTTPException(404, "not_found")
+    account = accounts[account_id]
     conversation = None
     if conversation_id is not None:
         conversation = (await auth.session.execute(select(cm.conversations).where(
@@ -132,7 +137,7 @@ async def mutation_context(auth, request, account_id, *, conversation_id=None,
         raise HTTPException(404, "not_found")
     if not membership_can(member, action):
         raise HTTPException(403, "action_not_allowed")
-    if not membership_can(member, action, account_id):
+    if any(not membership_can(member, action, identifier) for identifier in account_ids):
         raise HTTPException(404, "not_found")
     auth.role = member["role"]
     auth.actions = list(set(auth.actions) & ROLE_ACTIONS.get(member["role"], set()))
@@ -148,7 +153,7 @@ async def mutation_context(auth, request, account_id, *, conversation_id=None,
         from .main import synthetic_max_accounts
         synthetic = account_id in await synthetic_max_accounts(auth.session, [account])
     ctx = MutationContext(auth, request, auth.tenant_id, account_id, account, conversation, obj,
-        member, targets, now, synthetic)
+        member, targets, now, synthetic, accounts=accounts)
     try:
         yield ctx
     except BaseException:

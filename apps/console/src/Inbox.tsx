@@ -13,6 +13,7 @@ import InboxNotifications from './InboxNotifications';
 import InboxPriority, { parsePriority, PriorityBadge, type Priority } from './InboxPriority';
 import InboxSnooze, { parseSnooze, type Snooze } from './InboxSnooze';
 import InboxMerge, { parseMerge, type MergeSummary } from './InboxMerge';
+import InboxTransfer, { parseTransfer, type TransferSummary } from './InboxTransfer';
 import InboxReplyInsert from './InboxReplyInsert';
 import InboxSavedViews, { type ViewFilters } from './InboxSavedViews';
 import { type Label, formatter, timezone, uuid, integer, record, label, text as boundedText, date as utcDate, Unconfirmed, plain } from './inboxPrivate';
@@ -44,6 +45,8 @@ type Conversation = {
   priority?: Priority;
   snooze?: Snooze;
   merge?: MergeSummary;
+  transfer?: TransferSummary;
+  transfer_received?: boolean;
   contact?: { id: string; provider_user_id: string; identity_evidence: string; created_at?: string } | null;
   contact_link?: ContactLink;
 };
@@ -54,7 +57,8 @@ type Submission = { id: string; path: string; method: string; body: unknown; kin
 type Props = {
   lang: 'ru' | 'en'; workspace: string; account: string; csrf: string; sessionId: string;
   role?: string; locale?: string; userTimezone?: string;
-  accounts: Account[]; onAccountChange: (id: string) => void; onSessionInvalid: () => void;
+  accounts: Account[]; initialConversation?: string;
+  onAccountChange: (id: string, conversation?: string) => void; onSessionInvalid: () => void;
 };
 class ContextChanged extends Error {}
 class RequestFailure extends Error {
@@ -74,6 +78,12 @@ function conversationView(value: unknown, account: string): Conversation {
     if (merge.merged_into === value.id) throw new Unconfirmed();
     value.merge = merge;
   }
+  if (value.transfer !== undefined) {
+    const transfer = parseTransfer(value.transfer);
+    if (transfer.target?.account_id === account || transfer.target?.id === value.id) throw new Unconfirmed();
+    value.transfer = transfer;
+  }
+  if (value.transfer_received !== undefined && typeof value.transfer_received !== 'boolean') throw new Unconfirmed();
   if (typeof value.synthetic !== 'boolean' || typeof value.history_only !== 'boolean' || (value.last_activity_at !== null && !utcDate(value.last_activity_at))) throw new Unconfirmed();
   if (value.last_message !== undefined && value.last_message !== null) value.last_message = messageView(value.last_message);
   if (value.contact !== undefined && value.contact !== null) {
@@ -113,10 +123,11 @@ export default function Inbox(props: Props) {
   useLayoutEffect(() => { hub.start(); return () => hub.stop(); }, [hub]);
   return <InboxRefreshContext.Provider value={hub}><InboxContent {...props} hub={hub}/></InboxRefreshContext.Provider>;
 }
-function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale, userTimezone, accounts, onAccountChange, onSessionInvalid, hub }: Props & { hub: InboxRefreshHub }) {
+function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale, userTimezone, accounts, initialConversation,
+  onAccountChange, onSessionInvalid, hub }: Props & { hub: InboxRefreshHub }) {
   const t = (ru: string, en: string) => lang === 'ru' ? ru : en;
-  const [queue, setQueue] = useState('unassigned');
-  const [status, setStatus] = useState('open');
+  const [queue, setQueue] = useState(initialConversation ? 'all' : 'unassigned');
+  const [status, setStatus] = useState(initialConversation ? '' : 'open');
   const [sort, setSort] = useState<'newest' | 'oldest'>('newest');
   const [snoozed, setSnoozed] = useState(false);
   const [savedViewsOpen, setSavedViewsOpen] = useState(false);
@@ -352,6 +363,9 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
     return () => { threadEpoch.current += 1; };
   }, [selected]);
   useEffect(() => { if (!selected || !focusMessage || blockedRef.current) return; const scope = capture(); void loadThread(scope).catch(cause => { if (current(scope) && !(cause instanceof ContextChanged)) setError((cause as Error).message); }); }, [focusMessage]);
+  useEffect(() => {
+    if (initialConversation) openPrivateThread(initialConversation);
+  }, [initialConversation]);
   useEffect(() => { setCatalogFilterLabel(null); setLabelId(''); }, [workspace, account, csrf, sessionId]);
   useEffect(() => { if (focusMessage) timelineElement.current?.querySelector(`[data-message-id="${focusMessage}"]`)?.scrollIntoView({ block: 'nearest' }); }, [focusMessage, messages]);
   useInboxRefresh(['list','attention'], async cause => {
@@ -500,7 +514,7 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
     <div className={`inbox-feed ${feed.mode}`} role="status" aria-label={t('Обновление inbox','Inbox updates')}><strong>{feed.mode==='connected'?t('Обновления подключены','Updates connected'):feed.mode==='degraded'?t('Поток недоступен: резервное обновление','Stream unavailable: fallback refresh'):feed.mode==='paused'?t('Обновления приостановлены','Updates paused'):feed.mode==='blocked'?t('Доступ изменился','Access changed'):t('Подключение обновлений…','Connecting updates…')}</strong><span>{feed.mode==='connected'?t('Изменения обновляются по сигналу; сроки хранения проверяются каждые 30 секунд.','Changes refresh on a signal; retention is checked every 30 seconds.'):feed.mode==='degraded'?t('Проверка каждые 5 секунд при видимой странице.','Checks every 5 seconds while this page is visible.'):t('Фоновые обновления не продлевают неактивную сессию.','Background updates do not extend an idle session.')}</span></div><p className="muted inbox-poll-note">{t('Отметка панели касается только видимого входящего; прочтение у провайдера и потребность в ответе учитываются отдельно.','Panel read marks only visible incoming; provider read and need for a reply are separate.')}</p>
     <p className="muted inbox-timezone">{t('Часовой пояс отображения', 'Display timezone')}: <strong>{zone}</strong>{!userTimezone || zone !== userTimezone ? ` · ${t('сохранённый пояс не получен; показан UTC', 'saved timezone unavailable; UTC displayed')}` : ''}. {t('Изменение часового пояса в профиле пока недоступно.', 'Profile timezone editing is not yet available.')}</p>
     {toolsActivated && !blocked && <div hidden={!toolsOpen}><InboxTools key={selected} lang={lang} account={account} role={role} request={privateRequest} formatDate={date} onOpen={openPrivateThread} onInsert={insertReply} onFilterLabel={filterByCatalogLabel} initialTab={toolsTab} active={toolsOpen} /></div>}
-    <div className="inbox-columns"><section className="panel inbox-list" aria-label={t('Список диалогов', 'Conversation list')}><div className="panel-title"><h2>{t('Диалоги', 'Conversations')}</h2><span className="count">{rows.length}</span></div>{rows.map(item => <button type="button" className={`inbox-conversation ${selected === item.id ? 'chosen' : ''}`} key={item.id} onClick={() => {setSelected(item.id);setFocusNote('');setFocusMention('');setFocusMessage('');setNotesOpen(false);setNotesActivated(false);setLabelsActivated(false)}} aria-pressed={selected === item.id}><strong>{item.destination.kind}:{item.destination.id}</strong><span>{item.last_message?.content?.text ?? item.last_message?.text ?? '—'}</span><small>{item.status} · {item.control_mode} · {item.synthetic ? 'synthetic' : t('Провайдер', 'Provider')}{item.history_only ? ' · history_import' : ''}</small><small>{item.assignee_membership_id ? t('Назначен', 'Assigned') : t('Без назначения', 'Unassigned')} · {date(item.last_activity_at)}</small><code>{item.id}</code>{item.snooze?.until && <span className="inbox-snooze-until">{t('Отложен до', 'Snoozed until')} {date(item.snooze.until)}</span>}{item.priority && item.priority.value !== 'normal' && <PriorityBadge value={item.priority.value} lang={lang} />}{item.attention&&<div className="inbox-attention">{item.attention.unread&&<span>{t('Не прочитано в панели','Unread in panel')}</span>}{item.attention.needs_reply&&<span>{t('Требует ответа','Needs reply')}</span>}</div>}{item.labels&&<div className="inbox-label-badges">{item.labels.items.map(label=><span className={`inbox-label color-${label.color}`} key={label.id}>{label.name}{label.archived_at?` · ${t('архив','archived')}`:''}</span>)}</div>}</button>)}{!rows.length && <p className="inbox-empty">{loading ? t('Загрузка…', 'Loading…') : t('В этой очереди нет диалогов.', 'No conversations in this queue.')}</p>}{cursor && <button className="quiet inbox-more" disabled={loading || busy} onClick={() => { const scope = capture(false); setLoading(true); void loadList(scope, true).catch(cause => { if (current(scope) && !(cause instanceof ContextChanged)) setError((cause as Error).message); }).finally(() => { if (current(scope)) setLoading(false); }); }}>{t('Ещё диалоги', 'More conversations')}</button>}</section>
+    <div className="inbox-columns"><section className="panel inbox-list" aria-label={t('Список диалогов', 'Conversation list')}><div className="panel-title"><h2>{t('Диалоги', 'Conversations')}</h2><span className="count">{rows.length}</span></div>{rows.map(item => <button type="button" className={`inbox-conversation ${selected === item.id ? 'chosen' : ''}`} key={item.id} onClick={() => {setSelected(item.id);setFocusNote('');setFocusMention('');setFocusMessage('');setNotesOpen(false);setNotesActivated(false);setLabelsActivated(false)}} aria-pressed={selected === item.id}><strong>{item.destination.kind}:{item.destination.id}</strong><span>{item.last_message?.content?.text ?? item.last_message?.text ?? '—'}</span><small>{item.status} · {item.control_mode} · {item.synthetic ? 'synthetic' : t('Провайдер', 'Provider')}{item.history_only ? ' · history_import' : ''}</small><small>{item.assignee_membership_id ? t('Назначен', 'Assigned') : t('Без назначения', 'Unassigned')} · {date(item.last_activity_at)}</small><code>{item.id}</code>{item.transfer_received && <span className="inbox-transfer-badge">{t('Передано из другого аккаунта', 'Transferred from another account')}</span>}{item.snooze?.until && <span className="inbox-snooze-until">{t('Отложен до', 'Snoozed until')} {date(item.snooze.until)}</span>}{item.priority && item.priority.value !== 'normal' && <PriorityBadge value={item.priority.value} lang={lang} />}{item.attention&&<div className="inbox-attention">{item.attention.unread&&<span>{t('Не прочитано в панели','Unread in panel')}</span>}{item.attention.needs_reply&&<span>{t('Требует ответа','Needs reply')}</span>}</div>}{item.labels&&<div className="inbox-label-badges">{item.labels.items.map(label=><span className={`inbox-label color-${label.color}`} key={label.id}>{label.name}{label.archived_at?` · ${t('архив','archived')}`:''}</span>)}</div>}</button>)}{!rows.length && <p className="inbox-empty">{loading ? t('Загрузка…', 'Loading…') : t('В этой очереди нет диалогов.', 'No conversations in this queue.')}</p>}{cursor && <button className="quiet inbox-more" disabled={loading || busy} onClick={() => { const scope = capture(false); setLoading(true); void loadList(scope, true).catch(cause => { if (current(scope) && !(cause instanceof ContextChanged)) setError((cause as Error).message); }).finally(() => { if (current(scope)) setLoading(false); }); }}>{t('Ещё диалоги', 'More conversations')}</button>}</section>
       <section className="panel inbox-thread" aria-label={t('Переписка диалога', 'Conversation thread')}>{detail ? <><div className="inbox-thread-heading"><h2>{detail.destination.kind}:{detail.destination.id}</h2><code>{detail.id}</code><p>{detail.status} · {detail.control_mode} · {t('Версия', 'Version')} {detail.control_version} · {detail.synthetic ? 'synthetic' : t('Провайдер', 'Provider')}</p><p>{t('Назначение', 'Assignment')}: <code>{detail.assignee_membership_id ?? '—'}</code></p>{detail.attention&&<div className="inbox-attention"><span>{detail.attention.unread?t('Не прочитано в панели','Unread in panel'):t('Прочитано в панели','Read in panel')}</span><span>{detail.attention.needs_reply?t('Требует ответа','Needs reply'):t('Ответ покрывает текущие входящие','Current incoming covered by a reply')}</span>{detail.status==='resolved'&&detail.attention.needs_reply&&<p>{t('Есть входящее без подтверждённого ответа. Решённый диалог не открывается автоматически.','An incoming message has no confirmed reply. Resolved conversations do not reopen automatically.')}</p>}</div>}<div className="inbox-controls">{allowed('claim') && <button className="secondary" disabled={busy || Boolean(retry)} onClick={() => control('claim')}>{t('Взять диалог', 'Claim conversation')}</button>}{allowed('release') && <button className="secondary" disabled={busy || Boolean(retry)} onClick={() => control('release')}>{t('Освободить диалог', 'Release conversation')}</button>}{allowed('takeover') && <button className="secondary" disabled={busy || Boolean(retry)} onClick={() => control('takeover')}>{t('Перейти к ручному ответу', 'Take over manually')}</button>}{allowed('resume_automation') && <button className="secondary" disabled={busy || Boolean(retry)} onClick={() => control('resume_automation')}>{t('Возобновить автоматику', 'Resume automation')}</button>}{allowed('resolve') && <button className="secondary" disabled={busy || Boolean(retry)} onClick={() => control('resolve')}>{t('Решить диалог', 'Resolve conversation')}</button>}{allowed('reopen') && <button className="secondary" disabled={busy || Boolean(retry)} onClick={() => control('reopen')}>{t('Открыть снова', 'Reopen conversation')}</button>}</div>{allowed('assign') && <div className="inbox-assignment"><label>{t('Назначить оператора', 'Assign operator')}<select aria-label={t("Назначить оператора", "Assign operator")} value={assignee} onChange={event => setAssignee(event.target.value)}><option value="">{t('Выберите оператора', 'Select operator')}</option>{assignees.map(item => <option key={item.membership_id} value={item.membership_id}>{item.email ?? item.membership_id}{item.role ? ` · ${item.role}` : ''}</option>)}</select></label><button className="secondary" disabled={busy || Boolean(retry) || !assignee} onClick={() => control('assign', { assignee_membership_id: assignee })}>{t('Назначить', 'Assign')}</button>{detail.assignee_membership_id && <button className="quiet" disabled={busy || Boolean(retry)} onClick={() => control('assign', { assignee_membership_id: null })}>{t('Снять назначение', 'Clear assignment')}</button>}</div>}{detail.control_mode === 'manual' && <p className="inbox-mode-note">{t('Автоматика приостановлена только в этом диалоге. Уже начатая отправка может завершиться.', 'Automation is paused only in this conversation. A send already started may finish.')}</p>}</div>
       {detail.priority && <InboxPriority key={detail.id} lang={lang} priority={detail.priority}
         disabled={busy || blocked} onSave={(value, version) => savePriority(detail.id, value, version)} />}
@@ -512,6 +526,13 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
         conversation={detail.id} summary={detail.merge} version={detail.control_version}
         inboundSequence={detail.attention.last_inbound_live_sequence} request={privateRequest}
         formatDate={date} onOpen={openPrivateThread} disabled={busy || blocked || Boolean(retry)}
+        onRefresh={() => hub.request(['list', 'thread'], 'metadata', 0)} />}
+      {detail.transfer && detail.attention && <InboxTransfer key={`transfer:${detail.id}`} lang={lang} account={account}
+        accounts={accounts} conversation={detail.id} summary={detail.transfer} version={detail.control_version}
+        inboundSequence={detail.attention.last_inbound_live_sequence} request={privateRequest}
+        onOpen={link => {
+          if (!blockedRef.current && accounts.some(item => item.id === link.account_id)) onAccountChange(link.account_id, link.id);
+        }} disabled={busy || blocked || Boolean(retry)}
         onRefresh={() => hub.request(['list', 'thread'], 'metadata', 0)} />}
       {detail.contact_link?.can_edit && <InboxContactLink key={`link:${detail.id}`} lang={lang} account={account}
         link={detail.contact_link} request={privateRequest} disabled={busy || blocked}
