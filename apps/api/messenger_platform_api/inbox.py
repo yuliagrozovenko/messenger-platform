@@ -13,6 +13,8 @@ from . import conversation_models as cm, models as m
 from .identity import current_user
 from .permissions import ROLE_ACTIONS, membership_can
 
+AUTO_REPLY_ORIGIN = "automation"
+
 
 async def ensure_conversation(session, *, tenant_id, account_id, destination_kind,
                               destination_id, synthetic, authenticated_incoming=False):
@@ -109,7 +111,7 @@ async def lock_message_conversation(session, message):
 
 def send_policy_error(conversation, *, actor_origin, membership_id=None,
                       expected_version=None, role=None):
-    if actor_origin == "integration":
+    if actor_origin in {"integration", AUTO_REPLY_ORIGIN}:
         if conversation["control_mode"] == "manual":
             return "automation_paused"
     else:
@@ -266,6 +268,7 @@ class ThreadReply(BaseModel):
 
 
 def router(authenticate, send):
+    from .inbox_auto_reply import auto_reply_installed
     from .inbox_contact_history import load_contact_link
     from .inbox_escalations import escalations_installed, select_escalation
     from .inbox_rules import rule_hit_view, rules_installed, select_rule_hit
@@ -526,6 +529,8 @@ def router(authenticate, send):
             result["first_reply_escalation_available"] = True
         if rules_available and "inbox:manage" in auth.actions:
             result["routing_rules_available"] = True
+        if auth.key_id is None and "inbox:manage" in auth.actions and await auto_reply_installed(auth.session):
+            result["auto_reply_available"] = True
         return result
 
     @routes.get("/v1/conversations/{conversation_id}")

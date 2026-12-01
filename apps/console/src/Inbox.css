@@ -95,6 +95,9 @@
 .inbox-auto-routing h4 { margin: 0 0 8px; }
 .inbox-auto-routing p { margin: 8px 0; }
 .inbox-auto-routing form label { margin-bottom: 12px; }
+.inbox-auto-reply form { max-width: 620px; }
+.inbox-auto-reply fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.inbox-auto-reply label { margin-bottom: 12px; }
 .inbox-calendar { margin-bottom: 14px; padding: 14px 20px; }
 .inbox-calendar-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(250px, 1fr); gap: 24px; }
 .inbox-calendar fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }

@@ -7,11 +7,10 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 from sqlalchemy import and_, column, insert, table, text
-from starlette.concurrency import run_in_threadpool
 
 from . import conversation_models as cm, models as m
 from .inbox import read_deadlines
-from .inbox_calendar import load_calendar, working_deadline
+from .inbox_calendar import account_is_working_time
 from .inbox_catalog import bounded_text, catalog_read_scope
 from .inbox_collaboration_core import finish_change, mutation_context, prepare_private_refresh
 from .inbox_priorities import Priority
@@ -132,11 +131,6 @@ def match_rule(rules, teams, message, working_time):
     return None
 
 
-async def _working_time(session, tenant_id, account_id, received_at):
-    calendar, _ = await load_calendar(session, tenant_id, account_id)
-    return (await run_in_threadpool(working_deadline, calendar, received_at, 1)).is_open
-
-
 async def _write_scope(session, account_id):
     await session.execute(text("SELECT set_config('app.inbox_routing_rule_account', :account, true)"),
                           {"account": str(account_id)})
@@ -153,7 +147,7 @@ async def apply_routing_rule(session, conversation, message):
     if not rules:
         return
     teams = await _referenced_teams(session, tenant_id, account_id, rules)
-    working = await _working_time(session, tenant_id, account_id, conversation["last_activity_at"]) if any(
+    working = await account_is_working_time(session, tenant_id, account_id, conversation["last_activity_at"]) if any(
         rule.schedule != "any" for rule in rules) else True
     rule = match_rule(rules, teams, message, working)
     if rule is None:
@@ -256,7 +250,7 @@ def router(authenticate):
             raise HTTPException(503, "inbox_rules_not_installed")
         teams = await _referenced_teams(auth.session, auth.tenant_id, account_id, body.rules)
         try:
-            working = await _working_time(auth.session, auth.tenant_id, account_id, body.received_at)
+            working = await account_is_working_time(auth.session, auth.tenant_id, account_id, body.received_at)
         except OverflowError:
             raise HTTPException(422, "working_calendar_date_out_of_range") from None
         rule = match_rule(body.rules, teams, body.message, working)

@@ -414,9 +414,10 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
                 "delivery_receipts": "unsupported", "read_receipts": "unsupported"}
 
     async def send(body, request, idempotency_key, auth, *, expected_control_version=None, conversation_id=None):
-        from .inbox import ensure_conversation, allocate_message_link, send_policy_error
+        from .inbox import ensure_conversation, send_policy_error
         from .billing_entitlements import lock_subscription, require_account_allocation, require_subscription_policy
         from .billing_usage import reserve_send
+        from .outbound_queue import enqueue_outbound
         auth.require("messages:send", body.account_id)
         account = (await auth.session.execute(select(m.accounts).where(m.accounts.c.id == body.account_id))).mappings().first()
         if account is None:
@@ -507,7 +508,6 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
             raise HTTPException(409, billing_error)
         if not reservation:
             raise HTTPException(429, "send_quota_exceeded", headers={"Retry-After": "60"})
-        linkage = await allocate_message_link(auth.session, conversation)
         message_id, operation_id = uuid4(), uuid4()
         values = dict(id=message_id, tenant_id=auth.tenant_id, account_id=body.account_id, api_key_id=auth.key_id,
             actor_user_id=auth.user_id, actor_origin="operator" if auth.key_id is None else "integration",
@@ -519,15 +519,9 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
             destination_kind=destination_kind, destination_id=destination_id, synthetic=True,
             text=body.content.text, client_reference=body.client_reference, status="queued",
             expires_at=expires_at, not_before=not_before)
-        row = (await auth.session.execute(insert(m.messages).values(**values, **linkage).returning(m.messages))).mappings().one()
-        await auth.session.execute(insert(m.outbox).values(id=operation_id, tenant_id=auth.tenant_id,
-            account_id=body.account_id, message_id=message_id, state="pending",
+        row = await enqueue_outbound(auth.session, conversation, values, period["id"],
             connection_id=connection["id"] if connection is not None else None,
-            generation=account["generation"] if connection is not None else None))
-        await auth.session.execute(insert(m.usage).values(id=uuid4(), tenant_id=auth.tenant_id,
-            account_id=body.account_id, message_id=message_id, state="reserved", billing_period_id=period["id"]))
-        await auth.session.execute(insert(m.audit).values(id=uuid4(), tenant_id=auth.tenant_id, actor_key_id=auth.key_id,
-            actor_user_id=auth.user_id, action="message.accepted", object_id=message_id))
+            generation=account["generation"] if connection is not None else None)
         if auth.key_id:
             await auth.session.execute(update(m.api_keys).where(m.api_keys.c.id==auth.key_id).values(last_used_at=now))
         await append_refresh(auth.session, realtime, ("list", "thread", "attention"))
@@ -663,6 +657,7 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
     from .inbox_sla import router as inbox_sla_router
     from .inbox_escalations import router as inbox_escalations_router
     from .inbox_rules import router as inbox_rules_router
+    from .inbox_auto_reply import router as inbox_auto_reply_router
     from .inbox_priorities import router as inbox_priorities_router
     from .inbox_snoozes import router as inbox_snoozes_router
     app.include_router(inbox_notes_router(authenticate))
@@ -681,6 +676,7 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
     app.include_router(inbox_sla_router(authenticate))
     app.include_router(inbox_escalations_router(authenticate))
     app.include_router(inbox_rules_router(authenticate))
+    app.include_router(inbox_auto_reply_router(authenticate))
     app.include_router(inbox_priorities_router(authenticate))
     app.include_router(inbox_snoozes_router(authenticate))
     from .inbox_realtime import router as inbox_realtime_router

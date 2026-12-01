@@ -24,6 +24,8 @@ ESCALATION_POLICIES = f"{SCHEMA}.first_reply_escalation_policies"
 ESCALATIONS = f"{SCHEMA}.first_reply_escalations"
 RULE_SETS = f"{SCHEMA}.routing_rule_sets"
 RULE_HITS = f"{SCHEMA}.conversation_routing_rules"
+AUTO_REPLY_POLICIES = f"{SCHEMA}.auto_reply_policies"
+AUTO_REPLY_SENDS = f"{SCHEMA}.auto_reply_sends"
 
 
 async def install(url: str, runtime_role: str) -> None:
@@ -654,5 +656,58 @@ async def install(url: str, runtime_role: str) -> None:
                 await connection.exec_driver_sql(f"CREATE POLICY rule_set_update ON {RULE_SETS} "
                                                 f"FOR UPDATE USING ({scoped}) WITH CHECK ({scoped})")
                 await connection.exec_driver_sql(f'GRANT UPDATE ON {RULE_SETS} TO "{runtime_role}"')
+            auto_reply_exists = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{AUTO_REPLY_SENDS}') IS NOT NULL")).scalar_one()
+            if not auto_reply_exists:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {AUTO_REPLY_POLICIES} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        enabled boolean NOT NULL,
+                        schedule text NOT NULL CHECK (schedule IN ('always', 'outside')),
+                        reply_text text CHECK (char_length(btrim(reply_text)) BETWEEN 1 AND 4000),
+                        manager_id uuid NOT NULL,
+                        manager_generation bigint NOT NULL CHECK (manager_generation > 0),
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        CHECK (NOT enabled OR reply_text IS NOT NULL),
+                        PRIMARY KEY (tenant_id, account_id),
+                        FOREIGN KEY (tenant_id, account_id)
+                            REFERENCES public.messenger_accounts (tenant_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, manager_id)
+                            REFERENCES public.memberships (tenant_id, id) ON DELETE CASCADE
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {AUTO_REPLY_SENDS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        conversation_id uuid NOT NULL,
+                        inbound_id uuid NOT NULL,
+                        outbound_id uuid NOT NULL,
+                        account_generation integer NOT NULL CHECK (account_generation > 0),
+                        policy_version bigint NOT NULL CHECK (policy_version > 0),
+                        PRIMARY KEY (tenant_id, account_id, conversation_id),
+                        UNIQUE (tenant_id, account_id, outbound_id),
+                        FOREIGN KEY (tenant_id, account_id, conversation_id)
+                            REFERENCES public.conversations (tenant_id, account_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, account_id, inbound_id)
+                            REFERENCES public.messages (tenant_id, account_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, account_id, outbound_id)
+                            REFERENCES public.messages (tenant_id, account_id, id) ON DELETE CASCADE
+                    )
+                """)
+                tenant = "tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+                scoped = f"""{tenant}
+                    AND account_id = NULLIF(current_setting('app.inbox_auto_reply_account', true), '')::uuid"""
+                for resource in (AUTO_REPLY_POLICIES, AUTO_REPLY_SENDS):
+                    await connection.exec_driver_sql(f"ALTER TABLE {resource} ENABLE ROW LEVEL SECURITY")
+                    await connection.exec_driver_sql(f"ALTER TABLE {resource} FORCE ROW LEVEL SECURITY")
+                    await connection.exec_driver_sql(f"CREATE POLICY auto_reply_read ON {resource} FOR SELECT USING ({tenant})")
+                    await connection.exec_driver_sql(
+                        f"CREATE POLICY auto_reply_add ON {resource} FOR INSERT WITH CHECK ({scoped})")
+                    await connection.exec_driver_sql(f'GRANT SELECT, INSERT ON {resource} TO "{runtime_role}"')
+                await connection.exec_driver_sql(f"CREATE POLICY auto_reply_policy_update ON {AUTO_REPLY_POLICIES} "
+                                                f"FOR UPDATE USING ({scoped}) WITH CHECK ({scoped})")
+                await connection.exec_driver_sql(f'GRANT UPDATE ON {AUTO_REPLY_POLICIES} TO "{runtime_role}"')
     finally:
         await engine.dispose()

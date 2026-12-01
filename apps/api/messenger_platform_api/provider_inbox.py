@@ -141,7 +141,7 @@ async def publish_event(session, grant, message, *, event_type, occurred_at, pay
             account_id=grant.account_id, endpoint_id=endpoint_id, event_id=event_id, state="pending"))
 
 
-async def apply_incoming(session, grant, event, receipt_id):
+async def apply_incoming(session, grant, event, receipt_id, account, settings):
     existing = (await session.execute(select(m.messages).where(m.messages.c.account_id == grant.account_id,
         m.messages.c.direction == "inbound", m.messages.c.chat_id == event.provider_chat_id,
         m.messages.c.provider_message_id == event.provider_message_id))).mappings().first()
@@ -166,6 +166,9 @@ async def apply_incoming(session, grant, event, receipt_id):
     # History is persisted for explicit viewing. It triggers no live callbacks,
     # automatic responses, quota reservation, usage event, or event-log notification.
     if event.source == "live":
+        if conversation["last_inbound_live_sequence"] == 0:
+            from .inbox_auto_reply import queue_first_auto_reply
+            await queue_first_auto_reply(session, account, message, settings)
         await publish_event(session, grant, message, event_type="message.received", occurred_at=event.occurred_at,
             payload={"message_id": str(message_id), "provider_message_id": event.provider_message_id,
                      "destination": {"chat_id": event.provider_chat_id}, "content": {"type": "text", "text": event.text},
@@ -273,7 +276,7 @@ async def ingest_event(engine, settings, token, event: IncomingText | StatusRece
             credential_id=grant.credential_id, provider_event_id=event.provider_event_id, event_kind=event.kind,
             payload_hash=payload_hash, payload=payload, state="received"))
         if isinstance(event, IncomingText):
-            state, code, message_id = await apply_incoming(session, grant, event, receipt_id)
+            state, code, message_id = await apply_incoming(session, grant, event, receipt_id, account, settings)
         else:
             state, code, message_id = await apply_status(session, grant, event, receipt_id, settings)
         await session.execute(update(provider_inbox).where(provider_inbox.c.id == receipt_id).values(

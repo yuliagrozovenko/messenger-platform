@@ -21,7 +21,9 @@ from messenger_platform_api.security import utcnow, decrypt_secret, sign_webhook
 from messenger_platform_api.permissions import membership_can
 from messenger_platform_api.webhook_policy import require_delivery
 from messenger_platform_api.destinations import message_destination_view
-from messenger_platform_api.inbox import lock_message_conversation, dispatch_policy_error, advance_answered_attention
+from messenger_platform_api.inbox import (
+    AUTO_REPLY_ORIGIN, advance_answered_attention, dispatch_policy_error, lock_message_conversation,
+)
 from messenger_platform_api.billing_entitlements import (lock_subscription,
     dispatch_error as billing_dispatch_error, subscription_error,
     EXPIRABLE_STATES, subscription_deadline, financial_period_error)
@@ -34,6 +36,9 @@ from .webhook_verification import verify_one
 
 
 async def authorized(session, message, now, *, lock=False):
+    if message.get("actor_origin") == AUTO_REPLY_ORIGIN:
+        from messenger_platform_api.inbox_auto_reply import auto_reply_authorized
+        return await auto_reply_authorized(session, message, lock=lock)
     key = None
     user_id=message.get("actor_user_id")
     if message["api_key_id"]:

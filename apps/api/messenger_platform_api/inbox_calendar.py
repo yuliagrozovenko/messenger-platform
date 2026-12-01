@@ -157,6 +157,11 @@ async def load_calendar(session, tenant_id, account_id):
     return (WorkingCalendar.model_validate(row["calendar"]), row["version"]) if row else (default_calendar(), 0)
 
 
+async def account_is_working_time(session, tenant_id, account_id, received_at):
+    calendar, _ = await load_calendar(session, tenant_id, account_id)
+    return (await run_in_threadpool(working_deadline, calendar, received_at, 1)).is_open
+
+
 def router(authenticate):
     routes = APIRouter(prefix="/v1/accounts/{account_id}/inbox-calendar", tags=["Inbox working calendar"])
 
