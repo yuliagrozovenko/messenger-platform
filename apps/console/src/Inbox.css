@@ -112,6 +112,19 @@
 .inbox-calendar-result p { margin: 0 0 8px; }
 .inbox-calendar-result dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0 0 8px; }
 .inbox-calendar-result dd { margin: 0; }
+.inbox-first-reply-policy { border-top: 1px solid #e7edf1; margin-top: 20px; padding-top: 6px; }
+.inbox-first-reply-policy .inbox-private-heading { margin: 0; }
+.inbox-first-reply-policy p { margin: 8px 0; }
+.inbox .inbox-first-reply {
+  align-self: flex-start; display: inline-block; max-width: 100%; padding: 3px 7px; border-radius: 5px;
+  background: #eaf3f8; color: #274c66; font-size: 12px; font-weight: 600; white-space: normal;
+}
+.inbox .inbox-first-reply.overdue, .inbox .inbox-first-reply.missed { background: #ffede9; color: #8d2921; }
+.inbox .inbox-first-reply.met { background: #e5f4eb; color: #216346; }
+.inbox-first-reply-detail { padding: 0 20px 12px; border-bottom: 1px solid #e7edf1; }
+.inbox-first-reply-detail dl { display: flex; flex-wrap: wrap; gap: 5px 10px; margin: 8px 0 0; font-size: 13px; }
+.inbox-first-reply-detail dt { color: #496371; }
+.inbox-first-reply-detail dd { margin: 0 8px 0 0; }
 @media (max-width: 780px) {
   .inbox-calendar-grid { grid-template-columns: 1fr; gap: 16px; }
   .inbox-calendar-preview { border-inline-start: 0; padding-inline-start: 0; border-top: 1px solid #e7edf1; }

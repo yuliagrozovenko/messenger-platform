@@ -18,6 +18,8 @@ TEAM_ASSIGNMENTS = f"{SCHEMA}.conversation_team_assignments"
 ROUTING_SETTINGS = f"{SCHEMA}.routing_settings"
 ROUTING_OPERATORS = f"{SCHEMA}.routing_operators"
 WORKING_CALENDARS = f"{SCHEMA}.working_calendars"
+FIRST_REPLY_POLICIES = f"{SCHEMA}.first_reply_policies"
+FIRST_REPLY_CLOCKS = f"{SCHEMA}.conversation_first_replies"
 
 
 async def install(url: str, runtime_role: str) -> None:
@@ -501,5 +503,65 @@ async def install(url: str, runtime_role: str) -> None:
                 await connection.exec_driver_sql(f"CREATE POLICY calendar_update ON {WORKING_CALENDARS} FOR UPDATE "
                                                 f"USING ({writable}) WITH CHECK ({writable})")
                 await connection.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON {WORKING_CALENDARS} TO "{runtime_role}"')
+            sla_exists = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{FIRST_REPLY_CLOCKS}') IS NOT NULL")).scalar_one()
+            if not sla_exists:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {FIRST_REPLY_POLICIES} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        working_minutes integer CHECK (working_minutes BETWEEN 1 AND 10080),
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        PRIMARY KEY (tenant_id, account_id),
+                        FOREIGN KEY (tenant_id, account_id)
+                            REFERENCES public.messenger_accounts (tenant_id, id) ON DELETE CASCADE
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {FIRST_REPLY_CLOCKS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        conversation_id uuid NOT NULL,
+                        inbound_sequence bigint NOT NULL CHECK (inbound_sequence > 0),
+                        working_minutes integer NOT NULL CHECK (working_minutes BETWEEN 1 AND 10080),
+                        policy_version bigint NOT NULL CHECK (policy_version > 0),
+                        calendar_version bigint NOT NULL CHECK (calendar_version >= 0),
+                        received_at timestamptz NOT NULL,
+                        starts_at timestamptz NOT NULL,
+                        due_at timestamptz NOT NULL,
+                        answered_at timestamptz,
+                        reply_message_id uuid,
+                        PRIMARY KEY (tenant_id, account_id, conversation_id),
+                        CHECK (isfinite(received_at) AND isfinite(due_at) AND received_at <= starts_at AND starts_at < due_at),
+                        CHECK ((answered_at IS NULL) = (reply_message_id IS NULL)
+                            AND (answered_at IS NULL OR (isfinite(answered_at) AND answered_at >= received_at))),
+                        FOREIGN KEY (tenant_id, account_id, conversation_id)
+                            REFERENCES public.conversations (tenant_id, account_id, id) ON DELETE CASCADE
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE INDEX ix_inbox_first_reply_due ON {FIRST_REPLY_CLOCKS} (tenant_id, account_id, due_at)
+                    WHERE answered_at IS NULL
+                """)
+                tenant = "tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+                writable = f"""{tenant}
+                    AND account_id = NULLIF(current_setting('app.inbox_first_reply_account', true), '')::uuid"""
+                for resource in (FIRST_REPLY_POLICIES, FIRST_REPLY_CLOCKS):
+                    await connection.exec_driver_sql(f"ALTER TABLE {resource} ENABLE ROW LEVEL SECURITY")
+                    await connection.exec_driver_sql(f"ALTER TABLE {resource} FORCE ROW LEVEL SECURITY")
+                    await connection.exec_driver_sql(
+                        f"CREATE POLICY first_reply_read ON {resource} FOR SELECT USING ({tenant})")
+                    await connection.exec_driver_sql(
+                        f"CREATE POLICY first_reply_add ON {resource} FOR INSERT WITH CHECK ({writable})")
+                    await connection.exec_driver_sql(f'GRANT SELECT, INSERT ON {resource} TO "{runtime_role}"')
+                await connection.exec_driver_sql(f"CREATE POLICY first_reply_policy_update ON {FIRST_REPLY_POLICIES} "
+                                                f"FOR UPDATE USING ({writable}) WITH CHECK ({writable})")
+                await connection.exec_driver_sql(f"CREATE POLICY first_reply_clock_update ON {FIRST_REPLY_CLOCKS} "
+                    f"FOR UPDATE USING ({writable} AND answered_at IS NULL) "
+                    f"WITH CHECK ({writable} AND answered_at IS NOT NULL)")
+                await connection.exec_driver_sql(f'GRANT UPDATE ON {FIRST_REPLY_POLICIES} TO "{runtime_role}"')
+                await connection.exec_driver_sql(
+                    f'GRANT UPDATE (answered_at, reply_message_id) ON {FIRST_REPLY_CLOCKS} TO "{runtime_role}"')
+                await connection.exec_driver_sql(f"ALTER TABLE {TABLE} ADD COLUMN sla_overdue boolean NOT NULL DEFAULT false")
     finally:
         await engine.dispose()

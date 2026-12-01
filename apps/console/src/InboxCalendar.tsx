@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from 'react';
+import InboxFirstReply from './InboxFirstReply';
 import { useInboxRefresh } from './inboxRefresh';
 import { date, formatter, integer, record, timezone, Unconfirmed, usePrivatePanel, type PrivateRequest } from './inboxPrivate';
 
@@ -83,8 +84,8 @@ function Hours({ label, intervals, update, remove, t }: {
   </div>;
 }
 
-export default function InboxCalendar({ lang, account, request }: {
-  lang: 'ru' | 'en'; account: string; request: PrivateRequest;
+export default function InboxCalendar({ lang, account, request, firstReplyAvailable }: {
+  lang: 'ru' | 'en'; account: string; request: PrivateRequest; firstReplyAvailable: boolean;
 }) {
   const t: Translate = (ru, en) => lang === 'ru' ? ru : en;
   const panel = usePrivatePanel(request);
@@ -211,35 +212,38 @@ export default function InboxCalendar({ lang, account, request }: {
           </>}
         </fieldset>
       </form>
-      <form className="inbox-calendar-preview" onSubmit={event => {
-        event.preventDefault();
-        if (!scheduleValid || !validStart || !integer(workingMinutes, 1) || workingMinutes > 10080 || busy) return;
-        void perform(async () => setPreview(parsePreview(await panel.api(path + '/preview', {
-          method: 'POST', body: JSON.stringify({ calendar, start_at: `${start}:00Z`, working_minutes: workingMinutes }),
-        }))));
-      }}>
-        <fieldset disabled={busy}>
-          <h4>{t('Проверка срока', 'Deadline preview')}</h4>
-          <label>{t('Время обращения (UTC)', 'Request time (UTC)')}
-            <input type="datetime-local" value={start} required onChange={event => { setStart(event.target.value); setPreview(null); }} />
-          </label>
-          <label>{t('Рабочих минут на ответ', 'Working minutes to reply')}
-            <input type="number" min="1" max="10080" value={minutes} required
-              onChange={event => { setMinutes(event.target.value); setPreview(null); }} />
-          </label>
-          <button type="submit" className="secondary" disabled={!scheduleValid || !validStart
-            || !integer(workingMinutes, 1) || workingMinutes > 10080}>{t('Рассчитать', 'Calculate')}</button>
-          {preview && <div className="inbox-calendar-result" role="status">
-            <p>{preview.is_open ? t('Обращение в рабочее время', 'Request during working hours')
-              : t('Обращение вне рабочих часов', 'Request outside working hours')}</p>
-            <dl>
-              <dt>{t('Начало отсчёта', 'Clock starts')}</dt><dd>{displayDate(preview.available_at)}</dd>
-              <dt>{t('Срок ответа', 'Reply deadline')}</dt><dd><strong>{displayDate(preview.due_at)}</strong></dd>
-            </dl>
-            <small>{chosenZone}</small>
-          </div>}
-        </fieldset>
-      </form>
+      <div className="inbox-calendar-preview">
+        <form onSubmit={event => {
+          event.preventDefault();
+          if (!scheduleValid || !validStart || !integer(workingMinutes, 1) || workingMinutes > 10080 || busy) return;
+          void perform(async () => setPreview(parsePreview(await panel.api(path + '/preview', {
+            method: 'POST', body: JSON.stringify({ calendar, start_at: `${start}:00Z`, working_minutes: workingMinutes }),
+          }))));
+        }}>
+          <fieldset disabled={busy}>
+            <h4>{t('Проверка срока', 'Deadline preview')}</h4>
+            <label>{t('Время обращения (UTC)', 'Request time (UTC)')}
+              <input type="datetime-local" value={start} required onChange={event => { setStart(event.target.value); setPreview(null); }} />
+            </label>
+            <label>{t('Рабочих минут на ответ', 'Working minutes to reply')}
+              <input type="number" min="1" max="10080" value={minutes} required
+                onChange={event => { setMinutes(event.target.value); setPreview(null); }} />
+            </label>
+            <button type="submit" className="secondary" disabled={!scheduleValid || !validStart
+              || !integer(workingMinutes, 1) || workingMinutes > 10080}>{t('Рассчитать', 'Calculate')}</button>
+            {preview && <div className="inbox-calendar-result" role="status">
+              <p>{preview.is_open ? t('Обращение в рабочее время', 'Request during working hours')
+                : t('Обращение вне рабочих часов', 'Request outside working hours')}</p>
+              <dl>
+                <dt>{t('Начало отсчёта', 'Clock starts')}</dt><dd>{displayDate(preview.available_at)}</dd>
+                <dt>{t('Срок ответа', 'Reply deadline')}</dt><dd><strong>{displayDate(preview.due_at)}</strong></dd>
+              </dl>
+              <small>{chosenZone}</small>
+            </div>}
+          </fieldset>
+        </form>
+        {firstReplyAvailable && <InboxFirstReply lang={lang} account={account} request={request} />}
+      </div>
     </div>}
     {notice && <p role="status">{notice}</p>}
     {panel.error && <p role="alert" className="feedback error">{panel.error.startsWith('409')

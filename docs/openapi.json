@@ -2586,6 +2586,16 @@
             }
           },
           {
+            "name": "sla_overdue",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Sla Overdue"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -7303,6 +7313,132 @@
         }
       }
     },
+    "/v1/accounts/{account_id}/inbox-first-reply": {
+      "get": {
+        "tags": [
+          "Inbox first reply SLA"
+        ],
+        "summary": "Get Policy",
+        "operationId": "get_policy_v1_accounts__account_id__inbox_first_reply_get",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirstReplyPolicy"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Inbox first reply SLA"
+        ],
+        "summary": "Save Policy",
+        "operationId": "save_policy_v1_accounts__account_id__inbox_first_reply_put",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirstReplyPolicyUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirstReplyPolicy"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/accounts/{account_id}/inbox-priorities/{conversation_id}": {
       "put": {
         "tags": [
@@ -9439,6 +9575,68 @@
         ],
         "title": "EndpointUpdate"
       },
+      "FirstReplyPolicy": {
+        "properties": {
+          "working_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10080.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working Minutes"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "can_manage": {
+            "type": "boolean",
+            "title": "Can Manage"
+          }
+        },
+        "type": "object",
+        "required": [
+          "working_minutes",
+          "version",
+          "can_manage"
+        ],
+        "title": "FirstReplyPolicy"
+      },
+      "FirstReplyPolicyUpdate": {
+        "properties": {
+          "working_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10080.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Working Minutes"
+          },
+          "expected_version": {
+            "type": "integer",
+            "exclusiveMaximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expected Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "working_minutes",
+          "expected_version"
+        ],
+        "title": "FirstReplyPolicyUpdate"
+      },
       "FreshFactor": {
         "properties": {
           "password": {
@@ -10622,6 +10820,11 @@
               }
             ],
             "title": "Team Id"
+          },
+          "sla_overdue": {
+            "type": "boolean",
+            "title": "Sla Overdue",
+            "default": false
           }
         },
         "additionalProperties": false,

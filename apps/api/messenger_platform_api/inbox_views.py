@@ -10,6 +10,7 @@ from . import inbox_collaboration_models as ic
 from .inbox import read_deadlines
 from .inbox_catalog import catalog_read_scope
 from .inbox_control import MANAGER_ROLES
+from .inbox_sla import sla_installed
 from .inbox_views_schema import FAVORITES, TABLE, TEAMS
 
 _FIELDS = "id, name, queue, status, sort, unread, needs_reply, label_id, snoozed, team_id, membership_id"
@@ -28,6 +29,7 @@ class SavedView(BaseModel):
     label_id: UUID | None = None
     snoozed: bool = False
     team_id: UUID | None = None
+    sla_overdue: bool = False
 
     @field_validator("name", mode="before")
     @classmethod
@@ -62,8 +64,9 @@ def router(authenticate):
     @routes.get("/inbox-views")
     async def list_views(account_id: UUID, request: Request, auth=Depends(authenticate)):
         key, member, manager = await inbox_account_storage_scope(auth, request, account_id)
+        fields = _FIELDS + ", sla_overdue" if await sla_installed(auth.session) else _FIELDS
         rows = (await auth.session.execute(text(
-            f"SELECT {_FIELDS} FROM {TABLE} ORDER BY lower(name), id"
+            f"SELECT {fields} FROM {TABLE} ORDER BY lower(name), id"
         ))).mappings().all()
         await read_deadlines(auth, request, key, member)
         return {"items": [_view(row, manager) for row in rows], "can_share": manager}
@@ -74,6 +77,10 @@ def router(authenticate):
         team = body.scope == "team"
         if team and not manager:
             raise HTTPException(403, "saved_view_manager_required")
+        has_sla_filter = await sla_installed(auth.session)
+        if body.sla_overdue and not has_sla_filter:
+            raise HTTPException(503, "inbox_first_reply_not_installed")
+        fields = _FIELDS + ", sla_overdue" if has_sla_filter else _FIELDS
         values = body.model_dump(exclude={"scope"})
         values.update(tenant=auth.tenant_id, account=account_id,
                       membership_id=None if team else member["id"],
@@ -81,7 +88,7 @@ def router(authenticate):
         # Serialize the short create path so simultaneous saves cannot overrun the per-scope cap.
         await auth.session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:resource, 173))"),
                                    {"resource": f"inbox-view:{auth.tenant_id}:{account_id}"})
-        existing = (await auth.session.execute(text(f"SELECT {_FIELDS} FROM {TABLE} WHERE id=:id"),
+        existing = (await auth.session.execute(text(f"SELECT {fields} FROM {TABLE} WHERE id=:id"),
                                                {"id": body.id})).mappings().first()
         if existing:
             if dict(existing) != {field: values[field] for field in existing}:
@@ -103,11 +110,11 @@ def router(authenticate):
         row = (await auth.session.execute(text(f"""
             INSERT INTO {TABLE} (
                 tenant_id, account_id, id, membership_id, membership_generation, name, queue, status,
-                sort, unread, needs_reply, label_id, snoozed, team_id
+                sort, unread, needs_reply, label_id, snoozed, team_id{', sla_overdue' if has_sla_filter else ''}
             ) VALUES (
                 :tenant, :account, :id, :membership_id, :membership_generation, :name, :queue, :status,
-                :sort, :unread, :needs_reply, :label_id, :snoozed, :team_id
-            ) ON CONFLICT DO NOTHING RETURNING {_FIELDS}
+                :sort, :unread, :needs_reply, :label_id, :snoozed, :team_id{', :sla_overdue' if has_sla_filter else ''}
+            ) ON CONFLICT DO NOTHING RETURNING {fields}
         """), values)).mappings().first()
         if row is None:
             raise HTTPException(409, "saved_view_conflict")

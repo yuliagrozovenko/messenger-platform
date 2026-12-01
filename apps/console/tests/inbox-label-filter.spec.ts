@@ -178,6 +178,36 @@ test('automatic routing stores the default team and personal availability separa
   await expect(personal).toContainText('Доступен до');
 });
 
+test('a pending first reply refreshes at the server deadline and can be filtered', async ({ page }) => {
+  const { state } = await collaborationBackend(page, 'operator');
+  const listRequests: { overdue: boolean; background: boolean }[] = [];
+  let deadline = 0;
+  await page.route('**/v1/conversations?**', async route => {
+    const request = route.request();
+    const now = Date.now();
+    deadline ||= now + 1800;
+    const overdue = new URL(request.url()).searchParams.get('sla_overdue') === 'true';
+    listRequests.push({ overdue, background: request.headers()['x-mp-background'] === '1' });
+    const first_reply_sla = {
+      state: now > deadline ? 'overdue' : 'pending', working_minutes: 1,
+      received_at: new Date(deadline - 60_000).toISOString(), starts_at: new Date(deadline - 60_000).toISOString(),
+      due_at: new Date(deadline).toISOString(), answered_at: null, checked_at: new Date(now).toISOString(),
+    };
+    return route.fulfill({ json: { items: [{ ...state.thread, first_reply_sla }], next_cursor: null,
+      first_reply_sla_available: true } });
+  });
+
+  await openInbox(page, false);
+  const row = page.locator('.inbox-conversation');
+  await expect(row).toContainText('Первый ответ до');
+  await expect(row).toContainText('Первый ответ просрочен', { timeout: 3800 });
+  expect(listRequests.at(-1)).toEqual({ overdue: false, background: true });
+  const filter = page.getByRole('button', { name: 'Просрочен первый ответ', exact: true });
+  await filter.click();
+  await expect(filter).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => listRequests.some(request => request.overdue)).toBe(true);
+});
+
 test('contact card appears for an authorized detail and clears on account change', async ({ page }) => {
   const { state } = await collaborationBackend(page, 'operator');
   Object.assign(state.thread, {

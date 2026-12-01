@@ -67,6 +67,9 @@ async def allocate_message_link(session, conversation, *, source="live", directi
     if source == "live" and direction == "inbound":
         from .inbox_auto_routing import route_live_incoming
         await route_live_incoming(session, row)
+        if conversation["last_inbound_live_sequence"] == 0:
+            from .inbox_sla import start_first_reply_clock
+            await start_first_reply_clock(session, row)
     return {"conversation_id": row["id"], "conversation_sequence": row["next_sequence"],
         "reply_covers_incoming_sequence": row["last_inbound_live_sequence"]
             if direction == "outbound" and source == "live" else None}
@@ -88,6 +91,8 @@ async def advance_answered_attention(session, message, status):
         cm.conversations.c.id == message["conversation_id"],
         cm.conversations.c.last_answered_inbound_sequence < coverage).values(
             last_answered_inbound_sequence=coverage, attention_version=cm.conversations.c.attention_version + 1))
+    from .inbox_sla import confirm_first_reply
+    await confirm_first_reply(session, message)
     return bool(result.rowcount)
 
 
@@ -260,6 +265,7 @@ class ThreadReply(BaseModel):
 def router(authenticate, send):
     from .inbox_contact_history import load_contact_link
     from .inbox_merges import merge_summary
+    from .inbox_sla import first_reply_view, select_first_reply, sla_installed
     from .inbox_snoozes import select_snooze, snooze_installed, snooze_view
     from .inbox_teams import select_team_assignment, team_assignment_view, teams_installed
     from .inbox_transfers import received_transfer, transfer_summary, transfers_installed
@@ -274,6 +280,8 @@ def router(authenticate, send):
                 query, _ = select_snooze(query)
             if await teams_installed(auth.session):
                 query, _ = select_team_assignment(query)
+            if await sla_installed(auth.session):
+                query, _ = select_first_reply(query)
         row = (await auth.session.execute(query)).mappings().first()
         if row is None:
             raise HTTPException(404, "not_found")
@@ -293,6 +301,8 @@ def router(authenticate, send):
                 result["snooze"] = snooze_view(auth, row)
             if "routing_team_version" in row:
                 result["team_assignment"] = team_assignment_view(auth, row)
+            if row.get("first_reply_due_at") is not None:
+                result["first_reply_sla"] = first_reply_view(row)
         if row["last_live_sequence"]:
             latest = (await auth.session.execute(select(m.messages).where(
                 m.messages.c.conversation_id == row["id"],
@@ -330,6 +340,8 @@ def router(authenticate, send):
                 item["transfer_received"] = row["transfer_received"]
             if "routing_team_version" in row:
                 item["team_assignment"] = team_assignment_view(auth, row)
+            if row.get("first_reply_due_at") is not None:
+                item["first_reply_sla"] = first_reply_view(row)
             result.append((row, item))
         return result
 
@@ -340,9 +352,10 @@ def router(authenticate, send):
             q: str | None = None, label_id: UUID | None = None,
             unread: bool | None = None, needs_reply: bool | None = None,
             sort: Literal["newest", "oldest"] = "newest", snoozed: bool = False, team_id: UUID | None = None,
+            sla_overdue: bool = False,
             limit: int = Query(50, ge=1, le=100), auth=Depends(authenticate)):
         private_filters = (q is not None or label_id is not None or unread is not None
-                           or needs_reply is not None or snoozed or team_id is not None)
+                           or needs_reply is not None or snoozed or team_id is not None or sla_overdue)
         if auth.key_id is not None and private_filters:
             raise HTTPException(403, "cookie_session_required")
         if auth.key_id is None:
@@ -371,6 +384,8 @@ def router(authenticate, send):
                 query_hash = fingerprint("conversation_snoozed", filters=query_hash)
             if team_id is not None:
                 query_hash = fingerprint("conversation_team", filters=query_hash, team_id=str(team_id))
+            if sla_overdue:
+                query_hash = fingerprint("conversation_first_reply_overdue", filters=query_hash)
         query = select(cm.conversations).where(cm.conversations.c.account_id.in_(auth.account_ids))
         if account_id is not None:
             query = query.where(cm.conversations.c.account_id == account_id)
@@ -378,6 +393,7 @@ def router(authenticate, send):
             query = query.where(cm.conversations.c.status == status)
         eligible_activity = cm.conversations.c.last_live_sequence > 0
         teams_available = False
+        sla_available = False
         if auth.key_id is None:
             teams_available = await teams_installed(auth.session)
             if teams_available:
@@ -395,6 +411,13 @@ def router(authenticate, send):
                 query = query.where(until.is_not(None) if snoozed else until.is_(None))
             elif snoozed:
                 raise HTTPException(503, "inbox_snoozes_not_installed")
+            sla_available = await sla_installed(auth.session)
+            if sla_available:
+                query, overdue = select_first_reply(query)
+                if sla_overdue:
+                    query = query.where(overdue)
+            elif sla_overdue:
+                raise HTTPException(503, "inbox_first_reply_not_installed")
         if private_filters:
             from . import inbox_collaboration_models as ic
             if unread is not None:
@@ -476,6 +499,8 @@ def router(authenticate, send):
                   "next_cursor": encode_cursor(visible[limit-1][0], query_hash) if len(visible) > limit else None}
         if teams_available:
             result["teams_available"] = True
+        if sla_available:
+            result["first_reply_sla_available"] = True
         return result
 
     @routes.get("/v1/conversations/{conversation_id}")
