@@ -6359,6 +6359,292 @@
         }
       }
     },
+    "/v1/accounts/{account_id}/inbox-campaigns": {
+      "get": {
+        "tags": [
+          "Inbox campaigns"
+        ],
+        "summary": "List Campaigns",
+        "operationId": "list_campaigns_v1_accounts__account_id__inbox_campaigns_get",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/{account_id}/inbox-campaigns/{campaign_id}": {
+      "put": {
+        "tags": [
+          "Inbox campaigns"
+        ],
+        "summary": "Save",
+        "operationId": "save_v1_accounts__account_id__inbox_campaigns__campaign_id__put",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "campaign_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Campaign Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Campaign"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/{account_id}/inbox-campaigns/{campaign_id}/preview": {
+      "get": {
+        "tags": [
+          "Inbox campaigns"
+        ],
+        "summary": "Preview",
+        "operationId": "preview_v1_accounts__account_id__inbox_campaigns__campaign_id__preview_get",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "campaign_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Campaign Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/{account_id}/inbox-campaigns/{campaign_id}/launch": {
+      "post": {
+        "tags": [
+          "Inbox campaigns"
+        ],
+        "summary": "Launch",
+        "operationId": "launch_v1_accounts__account_id__inbox_campaigns__campaign_id__launch_post",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "campaign_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Campaign Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignLaunch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Campaign"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/accounts/{account_id}/inbox-contact-history/{contact_id}": {
       "get": {
         "tags": [
@@ -11582,6 +11868,216 @@
         ],
         "title": "CalendarUpdate"
       },
+      "Campaign": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "segment_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Segment Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "body": {
+            "type": "string",
+            "title": "Body"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "launched_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Launched At"
+          },
+          "queued": {
+            "type": "integer",
+            "title": "Queued"
+          },
+          "accepted": {
+            "type": "integer",
+            "title": "Accepted"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "segment_id",
+          "name",
+          "body",
+          "version",
+          "updated_at",
+          "launched_at",
+          "queued",
+          "accepted",
+          "failed"
+        ],
+        "title": "Campaign"
+      },
+      "CampaignLaunch": {
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "exclusiveMaximum": 9007199254740991.0,
+            "minimum": 1.0,
+            "title": "Expected Version"
+          },
+          "preview_token": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Preview Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_version",
+          "preview_token"
+        ],
+        "title": "CampaignLaunch"
+      },
+      "CampaignList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Campaign"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "simulator_ready": {
+            "type": "boolean",
+            "title": "Simulator Ready"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "simulator_ready"
+        ],
+        "title": "CampaignList"
+      },
+      "CampaignPreview": {
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Campaign Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "segment_version": {
+            "type": "integer",
+            "title": "Segment Version"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "with_consent": {
+            "type": "integer",
+            "title": "With Consent"
+          },
+          "ready": {
+            "type": "integer",
+            "title": "Ready"
+          },
+          "recipient_limit": {
+            "type": "integer",
+            "title": "Recipient Limit"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PreviewRecipient"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "preview_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "campaign_id",
+          "version",
+          "segment_version",
+          "total",
+          "with_consent",
+          "ready",
+          "recipient_limit",
+          "items",
+          "preview_token"
+        ],
+        "title": "CampaignPreview"
+      },
+      "CampaignUpdate": {
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Segment Id"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Name"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Body"
+          },
+          "expected_version": {
+            "type": "integer",
+            "exclusiveMaximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expected Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "segment_id",
+          "name",
+          "body",
+          "expected_version"
+        ],
+        "title": "CampaignUpdate"
+      },
       "CancelRequest": {
         "properties": {
           "expected_version": {
@@ -13256,6 +13752,30 @@
           "sequence"
         ],
         "title": "PresenceRequest"
+      },
+      "PreviewRecipient": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "provider_user_id": {
+            "type": "string",
+            "title": "Provider User Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "provider_user_id"
+        ],
+        "title": "PreviewRecipient"
       },
       "PreviewRequest": {
         "properties": {

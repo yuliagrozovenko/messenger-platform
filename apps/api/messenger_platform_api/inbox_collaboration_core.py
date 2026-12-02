@@ -35,6 +35,15 @@ def require_cookie(auth):
         raise HTTPException(403, "cookie_session_required")
 
 
+async def manager_can_send(session, tenant_id, account_id, manager_id, generation, *, lock):
+    query = select(m.memberships).where(m.memberships.c.tenant_id == tenant_id, m.memberships.c.id == manager_id,
+                                       m.memberships.c.access_generation == generation)
+    if lock:
+        query = query.with_for_update(read=True)
+    member = (await session.execute(query)).mappings().first()
+    return membership_can(member, "inbox:manage", account_id) and membership_can(member, "messages:send", account_id)
+
+
 def command_scope(action):
     if action.startswith("saved_reply_"):
         return "saved_reply"

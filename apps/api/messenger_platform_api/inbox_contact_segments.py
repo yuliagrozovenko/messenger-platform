@@ -93,40 +93,29 @@ async def _segment_scope(session, account):
                           {"account": str(account)})
 
 
-async def _read_segment(session, tenant, account, segment_id):
+async def read_segment(session, tenant, account, segment_id):
     await _segment_scope(session, account)
     return (await session.execute(text(f"""
         SELECT {_FIELDS} FROM {CONTACT_SEGMENTS} WHERE {_SCOPE} AND id=:id
     """), {"tenant": tenant, "account": account, "id": segment_id})).mappings().first()
 
 
-async def _members(auth, account, member, filters, cursor, limit, segment=None):
-    identifier = segment.id if segment else None
-    version = segment.version if segment else None
-    filters_key = filters.model_dump()
-    if filters.consent is None:
-        filters_key.pop("consent")
-    key = fingerprint("contact_segment_members", workspace=str(auth.tenant_id), account=str(account),
-        membership=str(member["id"]), generation=member["access_generation"], filters=filters_key,
-        segment=str(identifier) if identifier else None, version=version)
-    stamp, after = parse_cursor(cursor, key) if cursor is not None else (None, None)
+async def segment_contacts_query(session, tenant, account, filters, *, require_consent_storage=False):
     attribute = filters.attribute
-    consent_available = await bind_consent_scope(auth.session, account, required=filters.consent is not None)
+    consent_available = await bind_consent_scope(session, account, required=require_consent_storage or filters.consent is not None)
     consent_value = "COALESCE(consent.status, 'unknown')" if consent_available else "'unknown'::text"
+    consent_version = "consent.version" if consent_available else "NULL::bigint"
     consent_join = f"""
         LEFT JOIN LATERAL (
-            SELECT s.status FROM {CONTACT_CONSENTS} s
+            SELECT s.status, s.version FROM {CONTACT_CONSENTS} s
             WHERE (s.tenant_id, s.account_id, s.contact_id)=(c.tenant_id, c.account_id, c.id)
             ORDER BY s.version DESC LIMIT 1
         ) consent ON true
     """ if consent_available else ""
-    await _query_budget(auth.session)
-    try:
-        result = (await auth.session.execute(text(f"""
-            WITH matched AS MATERIALIZED (
+    sql = f"""
                 SELECT c.id, c.provider_user_id, COALESCE(p.name, '') AS name,
                     COALESCE(p.organization, '') AS organization, c.identity_evidence AS identity,
-                    c.synthetic, c.created_at, {consent_value} AS consent
+                    c.synthetic, c.created_at, {consent_value} AS consent, {consent_version} AS consent_version
                 FROM public.contacts c LEFT JOIN {CONTACT_PROFILES} p
                     ON (p.tenant_id, p.account_id, p.contact_id)=(c.tenant_id, c.account_id, c.id)
                 {consent_join}
@@ -142,17 +131,35 @@ async def _members(auth, account, member, filters, cursor, limit, segment=None):
                       WHERE lower(field->>'label')=lower(:attribute)
                         AND lower(field->>'value')=lower(CAST(:value AS text))
                   ))
-            )
+    """
+    params = {"tenant": tenant, "account": account, "query": filters.query,
+              "organization": filters.organization, "identity": filters.identity, "sample": filters.sample,
+              "attribute": attribute.label if attribute else None, "value": attribute.value if attribute else None,
+              "consent": filters.consent}
+    return sql, params, consent_available
+
+
+async def _members(auth, account, member, filters, cursor, limit, segment=None):
+    identifier = segment.id if segment else None
+    version = segment.version if segment else None
+    filters_key = filters.model_dump()
+    if filters.consent is None:
+        filters_key.pop("consent")
+    key = fingerprint("contact_segment_members", workspace=str(auth.tenant_id), account=str(account),
+        membership=str(member["id"]), generation=member["access_generation"], filters=filters_key,
+        segment=str(identifier) if identifier else None, version=version)
+    stamp, after = parse_cursor(cursor, key) if cursor is not None else (None, None)
+    matched, params, consent_available = await segment_contacts_query(auth.session, auth.tenant_id, account, filters)
+    await _query_budget(auth.session)
+    try:
+        result = (await auth.session.execute(text(f"""
+            WITH matched AS MATERIALIZED ({matched})
             SELECT count(*) AS total, count(*) FILTER (WHERE consent='granted') AS with_consent, ARRAY(
                 SELECT to_jsonb(row) FROM matched row
                 WHERE CAST(:stamp AS timestamptz) IS NULL OR (row.created_at, row.id)<(:stamp, CAST(:after AS uuid))
                 ORDER BY row.created_at DESC, row.id DESC LIMIT :limit
             ) AS items FROM matched
-        """), {"tenant": auth.tenant_id, "account": account, "query": filters.query,
-               "organization": filters.organization, "identity": filters.identity, "sample": filters.sample,
-               "attribute": attribute.label if attribute else None, "value": attribute.value if attribute else None,
-               "consent": filters.consent,
-               "stamp": stamp, "after": after, "limit": limit + 1})).mappings().one()
+        """), {**params, "stamp": stamp, "after": after, "limit": limit + 1})).mappings().one()
     except DBAPIError as error:
         if getattr(error.orig, "sqlstate", None) == "57014":
             raise HTTPException(503, "contact_segment_query_timed_out") from None
@@ -181,7 +188,7 @@ def router(authenticate):
     async def save(account_id: UUID, segment_id: UUID, body: SegmentUpdate, request: Request,
                    auth=Depends(authenticate)):
         async with mutation_context(auth, request, account_id, action="inbox:manage") as ctx:
-            current = await _read_segment(ctx.session, ctx.tenant_id, account_id, segment_id)
+            current = await read_segment(ctx.session, ctx.tenant_id, account_id, segment_id)
             if body.expected_version != (current["version"] if current else 0):
                 raise HTTPException(409, "contact_segment_version_conflict")
             if current is None and body.archived:
@@ -229,7 +236,7 @@ def router(authenticate):
         key, member, manager = await inbox_account_storage_scope(auth, request, account_id, resource=CONTACT_PROFILES)
         if not manager:
             raise HTTPException(403, "action_not_allowed")
-        row = await _read_segment(auth.session, auth.tenant_id, account_id, segment_id)
+        row = await read_segment(auth.session, auth.tenant_id, account_id, segment_id)
         if row is None:
             raise HTTPException(409, "contact_segment_not_found")
         segment = Segment.model_validate(row)

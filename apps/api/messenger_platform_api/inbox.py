@@ -14,6 +14,7 @@ from .identity import current_user
 from .permissions import ROLE_ACTIONS, membership_can
 
 AUTO_REPLY_ORIGIN = "automation"
+CAMPAIGN_ORIGIN = "campaign"
 
 
 async def ensure_conversation(session, *, tenant_id, account_id, destination_kind,
@@ -112,7 +113,7 @@ async def lock_message_conversation(session, message):
 
 def send_policy_error(conversation, *, actor_origin, membership_id=None,
                       expected_version=None, role=None):
-    if actor_origin in {"integration", AUTO_REPLY_ORIGIN}:
+    if actor_origin in {"integration", AUTO_REPLY_ORIGIN, CAMPAIGN_ORIGIN}:
         if conversation["control_mode"] == "manual":
             return "automation_paused"
     else:

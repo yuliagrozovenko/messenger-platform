@@ -22,7 +22,7 @@ from messenger_platform_api.permissions import membership_can
 from messenger_platform_api.webhook_policy import require_delivery
 from messenger_platform_api.destinations import message_destination_view
 from messenger_platform_api.inbox import (
-    AUTO_REPLY_ORIGIN, advance_answered_attention, dispatch_policy_error, lock_message_conversation,
+    AUTO_REPLY_ORIGIN, CAMPAIGN_ORIGIN, advance_answered_attention, dispatch_policy_error, lock_message_conversation,
 )
 from messenger_platform_api.billing_entitlements import (lock_subscription,
     dispatch_error as billing_dispatch_error, subscription_error,
@@ -39,6 +39,9 @@ async def authorized(session, message, now, *, lock=False):
     if message.get("actor_origin") == AUTO_REPLY_ORIGIN:
         from messenger_platform_api.inbox_auto_reply import auto_reply_authorized
         return await auto_reply_authorized(session, message, lock=lock)
+    if message.get("actor_origin") == CAMPAIGN_ORIGIN:
+        from messenger_platform_api.inbox_campaigns import campaign_authorized
+        return await campaign_authorized(session, message, lock=lock)
     key = None
     user_id=message.get("actor_user_id")
     if message["api_key_id"]:

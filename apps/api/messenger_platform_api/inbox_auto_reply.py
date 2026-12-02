@@ -14,7 +14,7 @@ from .destinations import send_request_hash
 from .inbox import AUTO_REPLY_ORIGIN, read_deadlines, send_policy_error
 from .inbox_calendar import account_is_working_time
 from .inbox_catalog import bounded_text, catalog_read_scope
-from .inbox_collaboration_core import finish_change, mutation_context, prepare_private_refresh
+from .inbox_collaboration_core import finish_change, manager_can_send, mutation_context, prepare_private_refresh
 from .inbox_views_schema import AUTO_REPLY_POLICIES, AUTO_REPLY_SENDS
 from .management import record
 from .outbound_queue import enqueue_outbound
@@ -70,15 +70,6 @@ async def _write_scope(session, account_id):
                           {"account": str(account_id)})
 
 
-async def _manager_can_send(session, tenant_id, account_id, grant, *, lock):
-    query = select(m.memberships).where(m.memberships.c.tenant_id == tenant_id,
-        m.memberships.c.id == grant["manager_id"], m.memberships.c.access_generation == grant["manager_generation"])
-    if lock:
-        query = query.with_for_update(read=True)
-    member = (await session.execute(query)).mappings().first()
-    return membership_can(member, "inbox:manage", account_id) and membership_can(member, "messages:send", account_id)
-
-
 async def auto_reply_authorized(session, message, *, lock):
     """Revalidate the configured grant, policy revision and connector generation before I/O."""
     if not message["synthetic"] or message["api_key_id"] is not None or not await auto_reply_installed(session):
@@ -94,7 +85,8 @@ async def auto_reply_authorized(session, message, *, lock):
             AND a.connector_type='simulator' AND a.generation=s.account_generation
     """), {"tenant": tenant_id, "account": account_id, "message": message["id"],
            "conversation": message["conversation_id"]})).mappings().first()
-    return grant is not None and await _manager_can_send(session, tenant_id, account_id, grant, lock=lock)
+    return grant is not None and await manager_can_send(session, tenant_id, account_id,
+        grant["manager_id"], grant["manager_generation"], lock=lock)
 
 
 async def queue_first_auto_reply(session, account, incoming, settings):
@@ -113,7 +105,7 @@ async def queue_first_auto_reply(session, account, incoming, settings):
     if policy["schedule"] == "outside" and await account_is_working_time(
             session, tenant_id, account_id, conversation["last_activity_at"]):
         return
-    if not await _manager_can_send(session, tenant_id, account_id, policy, lock=True):
+    if not await manager_can_send(session, tenant_id, account_id, policy["manager_id"], policy["manager_generation"], lock=True):
         return
     try:
         async with session.begin_nested():

@@ -9,6 +9,8 @@ FAVORITES = f"{SCHEMA}.favorites"
 CONTACT_PROFILES = f"{SCHEMA}.contact_profiles"
 CONTACT_SEGMENTS = f"{SCHEMA}.contact_segments"
 CONTACT_CONSENTS = f"{SCHEMA}.contact_campaign_consents"
+CAMPAIGNS = f"{SCHEMA}.contact_campaigns"
+CAMPAIGN_SENDS = f"{SCHEMA}.contact_campaign_sends"
 PRIORITIES = f"{SCHEMA}.conversation_priorities"
 SNOOZES = f"{SCHEMA}.conversation_snoozes"
 CONTACT_LINKS = f"{SCHEMA}.conversation_contact_links"
@@ -911,5 +913,67 @@ async def install(url: str, runtime_role: str) -> None:
                 await connection.exec_driver_sql(
                     f"CREATE POLICY help_update ON {HELP_ARTICLES} FOR UPDATE USING ({editor}) WITH CHECK ({editor})")
                 await connection.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON {HELP_ARTICLES} TO "{runtime_role}"')
+            campaigns_exist = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{CAMPAIGNS}') IS NOT NULL")).scalar_one()
+            if not campaigns_exist:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {CAMPAIGNS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        id uuid NOT NULL,
+                        segment_id uuid NOT NULL,
+                        name text NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 80),
+                        body text NOT NULL CHECK (char_length(btrim(body)) BETWEEN 1 AND 4000),
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        updated_at timestamptz NOT NULL,
+                        launched_at timestamptz,
+                        launch_token text CHECK (launch_token ~ '^[0-9a-f]{{64}}$'),
+                        account_generation integer CHECK (account_generation>0),
+                        manager_id uuid,
+                        manager_generation bigint CHECK (manager_generation>0),
+                        CHECK ((launched_at IS NULL) = (launch_token IS NULL)
+                           AND (launched_at IS NULL) = (account_generation IS NULL)
+                           AND (launched_at IS NULL) = (manager_id IS NULL)
+                           AND (launched_at IS NULL) = (manager_generation IS NULL)),
+                        PRIMARY KEY (tenant_id, account_id, id),
+                        FOREIGN KEY (tenant_id, account_id, segment_id)
+                            REFERENCES {CONTACT_SEGMENTS} (tenant_id, account_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, manager_id) REFERENCES public.memberships (tenant_id, id)
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {CAMPAIGN_SENDS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        campaign_id uuid NOT NULL,
+                        contact_id uuid NOT NULL,
+                        consent_version bigint NOT NULL,
+                        conversation_id uuid NOT NULL,
+                        message_id uuid NOT NULL,
+                        PRIMARY KEY (tenant_id, account_id, campaign_id, contact_id),
+                        UNIQUE (tenant_id, account_id, message_id),
+                        FOREIGN KEY (tenant_id, account_id, campaign_id)
+                            REFERENCES {CAMPAIGNS} (tenant_id, account_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, account_id, contact_id, consent_version)
+                            REFERENCES {CONTACT_CONSENTS} (tenant_id, account_id, contact_id, version) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, account_id, conversation_id)
+                            REFERENCES public.conversations (tenant_id, account_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, account_id, message_id)
+                            REFERENCES public.messages (tenant_id, account_id, id) ON DELETE CASCADE
+                    )
+                """)
+                campaign_scope = """tenant_id=NULLIF(current_setting('app.tenant_id', true), '')::uuid
+                    AND account_id=NULLIF(current_setting('app.contact_campaign_account', true), '')::uuid"""
+                for resource in (CAMPAIGNS, CAMPAIGN_SENDS):
+                    await connection.exec_driver_sql(f"ALTER TABLE {resource} ENABLE ROW LEVEL SECURITY")
+                    await connection.exec_driver_sql(f"ALTER TABLE {resource} FORCE ROW LEVEL SECURITY")
+                    await connection.exec_driver_sql(
+                        f"CREATE POLICY campaign_read ON {resource} FOR SELECT USING ({campaign_scope})")
+                    await connection.exec_driver_sql(
+                        f"CREATE POLICY campaign_insert ON {resource} FOR INSERT WITH CHECK ({campaign_scope})")
+                    await connection.exec_driver_sql(f'GRANT SELECT, INSERT ON {resource} TO "{runtime_role}"')
+                await connection.exec_driver_sql(f"CREATE POLICY campaign_update ON {CAMPAIGNS} FOR UPDATE "
+                    f"USING ({campaign_scope} AND launched_at IS NULL) WITH CHECK ({campaign_scope})")
+                await connection.exec_driver_sql(f'GRANT UPDATE ON {CAMPAIGNS} TO "{runtime_role}"')
     finally:
         await engine.dispose()

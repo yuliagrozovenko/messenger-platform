@@ -43,18 +43,23 @@ def _view(row, manager):
     return {**values, "scope": "personal" if owner else "team", "can_delete": owner is not None or manager}
 
 
-async def inbox_account_storage_scope(auth, request, account_id, *, resource=TABLE):
-    key, member = await catalog_read_scope(auth, request, account_id)
+async def bind_inbox_account_storage(session, account_id, member, *, resource=TABLE):
     manager = member["role"] in MANAGER_ROLES
-    if not await auth.session.scalar(text(f"SELECT to_regclass('{resource}') IS NOT NULL")):
+    if not await session.scalar(text(f"SELECT to_regclass('{resource}') IS NOT NULL")):
         raise HTTPException(503, "saved_views_not_installed")
-    await auth.session.execute(text("""
+    await session.execute(text("""
         SELECT set_config('app.saved_view_account', :account, true),
                set_config('app.saved_view_member', :member, true),
                set_config('app.saved_view_generation', :generation, true),
                set_config('app.saved_view_manager', :manager, true)
     """), {"account": str(account_id), "member": str(member["id"]), "generation": str(member["access_generation"]),
            "manager": "true" if manager else "false"})
+    return manager
+
+
+async def inbox_account_storage_scope(auth, request, account_id, *, resource=TABLE):
+    key, member = await catalog_read_scope(auth, request, account_id)
+    manager = await bind_inbox_account_storage(auth.session, account_id, member, resource=resource)
     return key, member, manager
 
 
