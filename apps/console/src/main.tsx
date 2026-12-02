@@ -4,10 +4,11 @@ import IdentityPanel, { type UserSession, type WorkspaceContext } from './Identi
 import Billing from './Billing';
 import ConsoleShell from './ConsoleShell';
 import Inbox from './Inbox';
+import InboxReports from './InboxReports';
 import VisitorChat from './VisitorChat';
 import VisitorHelp from './VisitorHelp';
 import { readSupportLocation } from './publicSupport';
-import { readWorkspaceLocation, saveWorkspaceLocation, type WorkspaceView } from './sessionLocation';
+import { canViewReports, readWorkspaceLocation, saveWorkspaceLocation, type ConsoleView, type WorkspaceView } from './sessionLocation';
 import './style.css';
 
 type Account = { id: string; name?: string; display_name?: string; connector_type?: string; status?: string; connection_state?: string };
@@ -30,9 +31,10 @@ function App() {
   const [managingIdentity,setManagingIdentity]=useState(false);
   const [bootstrap,setBootstrap]=useState<'checking'|'anonymous'|'authenticated'|'unavailable'|'reauthenticate'>('checking');
   const [restoreView,setRestoreView]=useState<WorkspaceView>('access');
-  const [consoleView,setConsoleView]=useState<'messages'|'inbox'|'billing'>('messages');
+  const [consoleView,setConsoleView]=useState<ConsoleView>('messages');
   const inboxEnabled=Boolean(session?.workspaceId&&session.accountId&&['owner','admin','supervisor','operator'].includes(session.role??'')&&(session.role!=='owner'||session.mfaVerified));
   const billingEnabled=Boolean(session?.workspaceId&&['owner','admin','billing_viewer'].includes(session.role??'')&&(session.role!=='owner'||session.mfaVerified));
+  const reportsEnabled=Boolean(session?.workspaceId&&canViewReports(session.role,session.mfaVerified));
   const [accounts,setAccounts]=useState<Account[]>([]); const [account,setAccount]=useState('');
   const [inboxJump,setInboxJump]=useState<{account: string; conversation: string} | null>(null);
   const [messages,setMessages]=useState<Message[]>([]); const [usage,setUsage]=useState<Record<string,unknown>|null>(null);
@@ -74,7 +76,7 @@ function App() {
     setInboxJump(null);
     epoch.current++;bootstrapAbort.current?.abort();setBootstrap('authenticated');setSession(value);setKey('__cookie_session__');
     setAccounts([]);setAccount(value.accountId??'');setMessages([]);setUsage(null);setLast(null);setError('');setNotice('');
-    const view=value.consoleView==='billing'?'billing':value.consoleView==='inbox'?'inbox':'messages';setConsoleView(view);
+    const view=value.consoleView??'messages';setConsoleView(view);
     setManagingIdentity(false);setIdentityOpen(false);setRestoreView('access');
     saveWorkspaceLocation(value.workspaceId,value.accountId,view);
   }
@@ -96,7 +98,7 @@ function App() {
     return data;
   }
   async function refresh() {
-    if(!key||managingIdentity||(session&&!session.workspaceId)||consoleView==='billing') return;
+    if(!key||managingIdentity||(session&&!session.workspaceId)||consoleView==='billing'||consoleView==='reports') return;
     const scope=epoch.current; const version=++refreshVersion.current;
     const current=()=>scope===epoch.current&&version===refreshVersion.current;
     setBusy(true);setError('');
@@ -130,13 +132,14 @@ function App() {
   }
   async function logout(){const scope=++epoch.current;bootstrapAbort.current?.abort();if(session){setBusy(true);try{const response=await fetch('/v1/auth/logout',{method:'POST',credentials:'same-origin',headers:{'X-CSRF-Token':session.csrf}});if(!response.ok&&response.status!==401)throw new Error('session_revocation_failed')}catch{setError(lang==='ru'?'Не удалось отозвать сессию. Повторите выход.':'Session revocation failed. Retry sign out.');setBusy(false);return}}if(scope!==epoch.current)return;setBootstrap('anonymous');setConsoleView('messages');saveWorkspaceLocation();setSession(null);setKey('');setDraftKey('');setAccounts([]);setAccount('');setMessages([]);setUsage(null);setLast(null);setError('');setNotice('');setBody('');setBusy(false);setIdentityOpen(Boolean(session));setManagingIdentity(false);}
   function chooseAccount(id:string,conversation?:string){epoch.current++;setAccount(id);setInboxJump(conversation?{account:id,conversation}:null);setLast(null);setMessages([]);setNotice('');setError('');setBusy(false);if(session){setSession({...session,accountId:id});saveWorkspaceLocation(session.workspaceId,id,managingIdentity?'access':consoleView);}}
-  function chooseConsoleView(view:'messages'|'inbox'|'billing'){epoch.current++;setConsoleView(view);setMessages([]);setUsage(null);setLast(null);setBody('');setNotice('');setError('');setBusy(false);if(session)saveWorkspaceLocation(session.workspaceId,account,view);}
+  function chooseConsoleView(view:ConsoleView){epoch.current++;setConsoleView(view);setMessages([]);setUsage(null);setLast(null);setBody('');setNotice('');setError('');setBusy(false);if(session)saveWorkspaceLocation(session.workspaceId,account,view);}
   function identitySignedOut(){epoch.current++;bootstrapAbort.current?.abort();setBootstrap('anonymous');setConsoleView('messages');saveWorkspaceLocation();setSession(null);setKey('');setDraftKey('');setAccounts([]);setAccount('');setInboxJump(null);setMessages([]);setUsage(null);setLast(null);setError('');setNotice('');setBody('');setBusy(false);setIdentityOpen(true);setManagingIdentity(false);}
   function identitySessionRenewed(csrf:string,sessionId?:string,status?:Partial<UserSession>){epoch.current++;setSession(value=>value?{...value,csrf,sessionId:sessionId??value.sessionId,mfaVerified:true,mfaEnrolled:true,mfaEnrollmentExpiresAt:null,...status}:null);setBusy(false);}
   const currentView = key ? (managingIdentity ? 'access' : consoleView) : undefined;
   const views: WorkspaceView[] = [];
   if (!session || inboxEnabled) views.push('messages');
   if (inboxEnabled) views.push('inbox');
+  if (reportsEnabled) views.push('reports');
   if (billingEnabled) views.push('billing');
   if (session) views.push('access');
   return <ConsoleShell lang={lang} onLanguage={()=>setLang(lang==='ru'?'en':'ru')}
@@ -148,7 +151,7 @@ function App() {
       {(bootstrap==='checking'||bootstrap==='unavailable')?<section className="panel signin" aria-label={lang==='ru'?'Проверка сессии':'Session check'}><h2>{bootstrap==='checking'?(lang==='ru'?'Проверяем сессию…':'Checking session…'):(lang==='ru'?'Не удалось проверить сессию':'Could not check the session')}</h2><p>{lang==='ru'?'Состояние входа пока не подтверждено. Можно повторить проверку или выбрать способ входа.':'The sign-in state is not yet confirmed. Retry the check or choose a sign-in method.'}</p><button className="secondary" disabled={bootstrap==='checking'} onClick={()=>void restoreSession()}>{lang==='ru'?'Повторить проверку сессии':'Retry session check'}</button><button className="quiet" onClick={()=>useAnonymousMode(false)}>{lang==='ru'?'Использовать API key':'Use API key'}</button><button className="quiet" onClick={()=>useAnonymousMode(true)}>{lang==='ru'?'Войти с паролем':'Sign in with password'}</button></section>:managingIdentity&&session?<IdentityPanel lang={lang} initialSession={session} onSignedOut={identitySignedOut} onSessionRenewed={identitySessionRenewed} restoreView={restoreView}
         onAuthenticated={signIn} onWorkspaceChange={changeWorkspace} onOpen={openConsole}/>:!key?<><div className="auth-choice"><button aria-pressed={identityOpen} className={identityOpen?'selected':''} onClick={()=>useAnonymousMode(true)}>{lang==='ru'?'Вход и регистрация':'Sign in & register'}</button><button aria-pressed={!identityOpen} className={!identityOpen?'selected':''} onClick={()=>useAnonymousMode(false)}>API key</button></div>{identityOpen?<IdentityPanel lang={lang} onOpen={openConsole} onAuthenticated={signIn}
         onWorkspaceChange={changeWorkspace} onSignedOut={identitySignedOut} onSessionRenewed={identitySessionRenewed}/>:<section className="panel signin"><h2>{t.title}</h2><p className="muted">{t.keyHint}</p><form onSubmit={e=>{e.preventDefault();epoch.current++;bootstrapAbort.current?.abort();setBootstrap('anonymous');saveWorkspaceLocation();setSession(null);setKey(draftKey);setDraftKey('')}}><label>{t.key}<input required type="password" autoComplete="off" value={draftKey} onChange={e=>setDraftKey(e.target.value)} placeholder="mp_…"/></label><button className="primary" type="submit">{t.connect} →</button></form></section>}</>:<>
-      {consoleView==='billing'&&billingEnabled&&session?<Billing key={`${session.workspaceId}:${session.sessionId??session.userId??''}:${session.csrf}`} lang={lang} workspace={session.workspaceId} csrf={session.csrf} sessionId={session.sessionId??session.userId??''} onSessionInvalid={identitySignedOut}/>:consoleView==='inbox'&&inboxEnabled&&session?<Inbox key={`${session.workspaceId}:${account}:${session.sessionId??session.userId??''}:${session.csrf}`} lang={lang} workspace={session.workspaceId} account={account} csrf={session.csrf} sessionId={session.sessionId??session.userId??''} locale={session.locale} userTimezone={session.timezone} role={session.role} accounts={accounts} initialConversation={inboxJump?.account === account ? inboxJump.conversation : undefined} onAccountChange={chooseAccount} onSessionInvalid={identitySignedOut}/>:<>
+      {consoleView==='reports'&&reportsEnabled&&session?<InboxReports key={`${session.workspaceId}:${session.sessionId??session.userId??''}:${session.csrf}`} lang={lang} workspace={session.workspaceId} locale={session.locale} timezone={session.timezone} onSessionInvalid={identitySignedOut}/>:consoleView==='billing'&&billingEnabled&&session?<Billing key={`${session.workspaceId}:${session.sessionId??session.userId??''}:${session.csrf}`} lang={lang} workspace={session.workspaceId} csrf={session.csrf} sessionId={session.sessionId??session.userId??''} onSessionInvalid={identitySignedOut}/>:consoleView==='inbox'&&inboxEnabled&&session?<Inbox key={`${session.workspaceId}:${account}:${session.sessionId??session.userId??''}:${session.csrf}`} lang={lang} workspace={session.workspaceId} account={account} csrf={session.csrf} sessionId={session.sessionId??session.userId??''} locale={session.locale} userTimezone={session.timezone} role={session.role} accounts={accounts} initialConversation={inboxJump?.account === account ? inboxJump.conversation : undefined} onAccountChange={chooseAccount} onSessionInvalid={identitySignedOut}/>:<>
       <div className="stats"><div className="stat"><span>{t.accounts}</span><strong>{accounts.length.toString().padStart(2,'0')}</strong><small>simulator</small></div><div className="stat"><span>{t.history}</span><strong>{messages.length.toString().padStart(2,'0')}</strong><small>{t.note}</small></div><div className="stat"><span>{t.channels}</span><strong>MAX <span className="plus">+ WhatsApp</span></strong><small className="amber">{t.gate}</small></div></div>
       <div className="columns"><section className="panel history"><div className="panel-title"><h2>{t.history}</h2><span className="count">{messages.length}</span></div><div className="table-wrap"><table><thead><tr><th>{t.content}</th><th>{t.state}</th><th>{t.time}</th></tr></thead><tbody>{messages.map(m=><tr key={m.id ?? m.message_id}><td><p className="message-text">{m.content?.text ?? m.text ?? '—'}</p><code>{(m.id??m.message_id??'').slice(0,12)}</code></td><td><span className={`state ${m.status}`}>{m.status}</span>{m.synthetic&&<small className="synthetic">{lang==='ru'?'синтетическое':'synthetic'}</small>}</td><td className="time">{m.created_at?new Date(m.created_at).toLocaleString(lang==='ru'?'ru-RU':'en-US'): '—'}</td></tr>)}</tbody></table></div>{!messages.length&&<div className="empty"><span>↗</span><h3>{t.empty}</h3><p>{t.note}</p></div>}</section>
       <section className="panel compose"><div className="panel-title"><h2>{t.compose}</h2></div><form onSubmit={e=>{e.preventDefault();void send()}}><label>{t.account}<select value={account} onChange={e=>{chooseAccount(e.target.value)}} required><option value="" disabled>{t.noSelection}</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.name??a.display_name??a.id}</option>)}</select></label><label>{t.destination}<input value={destination} required maxLength={512} onChange={e=>setDestination(e.target.value)}/></label><label>{t.message}<textarea value={body} maxLength={4000} onChange={e=>setBody(e.target.value)} placeholder={lang==='ru'?'Напишите тестовое сообщение…':'Write a test message…'} rows={5}/><small>{body.length} / 4000</small></label><label>{t.reference}<input value={reference} maxLength={128} onChange={e=>setReference(e.target.value)}/></label><button type="submit" className="primary" disabled={busy||!account||!body.trim()}>{busy?t.loading:t.send} <span>↗</span></button></form>{last&&<div className="retry"><button onClick={()=>void send(true)} className="quiet" disabled={busy}>{t.retry}</button><p>{t.retryHint}</p></div>}</section></div>

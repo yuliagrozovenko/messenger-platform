@@ -668,6 +668,7 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
     from .inbox_sla import router as inbox_sla_router
     from .inbox_escalations import router as inbox_escalations_router
     from .inbox_rules import router as inbox_rules_router
+    from .inbox_reports import router as inbox_reports_router
     from .inbox_auto_reply import router as inbox_auto_reply_router
     from .web_chat import router as web_chat_router
     from .help_articles import router as help_articles_router
@@ -689,6 +690,7 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
     app.include_router(inbox_sla_router(authenticate))
     app.include_router(inbox_escalations_router(authenticate))
     app.include_router(inbox_rules_router(authenticate))
+    app.include_router(inbox_reports_router(authenticate))
     app.include_router(inbox_auto_reply_router(authenticate))
     app.include_router(web_chat_router(authenticate))
     app.include_router(help_articles_router(authenticate))

@@ -5,10 +5,10 @@ import InvitationManagement from './InvitationManagement';
 import WebhookManagement from './WebhookManagement';
 import TeamManagement from './TeamManagement';
 import { Icon } from './ConsoleShell';
-import { readWorkspaceLocation, saveWorkspaceLocation, type WorkspaceView } from './sessionLocation';
+import { canViewReports, readWorkspaceLocation, saveWorkspaceLocation, type ConsoleView, type WorkspaceView } from './sessionLocation';
 
 export type MfaReplacement={id:string;expires_at:string};
-export type UserSession={workspaceId:string;workspaceName?:string;csrf:string;email:string;userId?:string;role?:string;locale?:string;timezone?:string;consoleView?:'messages'|'inbox'|'billing';accountId?:string;sessionId?:string;mfaVerified?:boolean;mfaEnrolled?:boolean;mfaEnrollmentExpiresAt?:string|null;authenticationMethod?:string;recoveryCodesRemaining?:number;recoveryReplacementExpiresAt?:string|null;mfaReplacement?:MfaReplacement|null};
+export type UserSession={workspaceId:string;workspaceName?:string;csrf:string;email:string;userId?:string;role?:string;locale?:string;timezone?:string;consoleView?:ConsoleView;accountId?:string;sessionId?:string;mfaVerified?:boolean;mfaEnrolled?:boolean;mfaEnrollmentExpiresAt?:string|null;authenticationMethod?:string;recoveryCodesRemaining?:number;recoveryReplacementExpiresAt?:string|null;mfaReplacement?:MfaReplacement|null};
 type IdentityStatus={id?:string;locale?:string;timezone?:string;mfa_verified:boolean;mfa_enrolled?:boolean;mfa_enrollment_expires_at?:string|null;session_id?:string;authentication_method?:string;recovery_codes_remaining?:number;recovery_replacement_expires_at?:string|null;mfa_replacement?:MfaReplacement|null};
 type Workspace={id:string;name:string;region:string;role:string};
 type Account={id:string;name:string;connector_type:string;status:string};
@@ -125,6 +125,10 @@ export default function IdentityPanel({lang,onOpen,onAuthenticated,onWorkspaceCh
     applyIdentityStatus(me);const rows=await loadWorkspaces();
     const selected=rows.find(item=>item.id===initialSession.workspaceId);
     const chosen=await chooseWorkspace(initialSession.workspaceId,rows,initialSession.accountId,restoreView!=='billing');
+    if(restoreView==='reports'&&selected&&canViewReports(selected.role,mfaVerified.current)){
+      onOpen({...initialSession,workspaceId:selected.id,workspaceName:selected.name,accountId:chosen,role:selected.role,consoleView:'reports',...statusProps(me)});
+      return;
+    }
     if(restoreView==='billing'&&selected&&['owner','admin','billing_viewer'].includes(selected.role)&&(selected.role!=='owner'||mfaVerified.current)){
       saveWorkspaceLocation(selected.id,'','billing');
       onOpen({...initialSession,workspaceId:selected.id,workspaceName:selected.name,accountId:'',role:selected.role,consoleView:'billing',...statusProps(me)});

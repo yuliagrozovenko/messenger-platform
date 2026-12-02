@@ -7760,6 +7760,194 @@
         }
       }
     },
+    "/v1/inbox-report": {
+      "get": {
+        "tags": [
+          "Inbox reports"
+        ],
+        "summary": "Report",
+        "operationId": "report_v1_inbox_report_get",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "7",
+                "30"
+              ],
+              "type": "string",
+              "default": "7",
+              "title": "Days"
+            }
+          },
+          {
+            "name": "sample",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "live",
+                "synthetic"
+              ],
+              "type": "string",
+              "default": "live",
+              "title": "Sample"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboxReport"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/inbox-report.csv": {
+      "get": {
+        "tags": [
+          "Inbox reports"
+        ],
+        "summary": "Export",
+        "operationId": "export_v1_inbox_report_csv_get",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "7",
+                "30"
+              ],
+              "type": "string",
+              "default": "7",
+              "title": "Days"
+            }
+          },
+          {
+            "name": "sample",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "live",
+                "synthetic"
+              ],
+              "type": "string",
+              "default": "live",
+              "title": "Sample"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/accounts/{account_id}/inbox-auto-reply": {
       "get": {
         "tags": [
@@ -10140,6 +10328,68 @@
         ],
         "title": "AccountCreate"
       },
+      "Activity": {
+        "properties": {
+          "inbound": {
+            "type": "integer",
+            "title": "Inbound"
+          },
+          "replies": {
+            "type": "integer",
+            "title": "Replies"
+          },
+          "resolutions": {
+            "type": "integer",
+            "title": "Resolutions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "inbound",
+          "replies",
+          "resolutions"
+        ],
+        "title": "Activity"
+      },
+      "AgentActivity": {
+        "properties": {
+          "membership_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Membership Id"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "revoked": {
+            "type": "boolean",
+            "title": "Revoked"
+          },
+          "open": {
+            "type": "integer",
+            "title": "Open"
+          },
+          "replies": {
+            "type": "integer",
+            "title": "Replies"
+          },
+          "resolutions": {
+            "type": "integer",
+            "title": "Resolutions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "membership_id",
+          "role",
+          "revoked",
+          "open",
+          "replies",
+          "resolutions"
+        ],
+        "title": "AgentActivity"
+      },
       "Article": {
         "properties": {
           "id": {
@@ -10576,6 +10826,39 @@
         ],
         "title": "CatalogArchive"
       },
+      "ChannelActivity": {
+        "properties": {
+          "inbound": {
+            "type": "integer",
+            "title": "Inbound"
+          },
+          "replies": {
+            "type": "integer",
+            "title": "Replies"
+          },
+          "resolutions": {
+            "type": "integer",
+            "title": "Resolutions"
+          },
+          "connector": {
+            "type": "string",
+            "title": "Connector"
+          },
+          "open": {
+            "type": "integer",
+            "title": "Open"
+          }
+        },
+        "type": "object",
+        "required": [
+          "inbound",
+          "replies",
+          "resolutions",
+          "connector",
+          "open"
+        ],
+        "title": "ChannelActivity"
+      },
       "ChatDestination": {
         "properties": {
           "id": {
@@ -10887,6 +11170,44 @@
         ],
         "title": "ConversationSnooze"
       },
+      "CurrentLoad": {
+        "properties": {
+          "open": {
+            "type": "integer",
+            "title": "Open"
+          },
+          "unassigned": {
+            "type": "integer",
+            "title": "Unassigned"
+          },
+          "assigned": {
+            "type": "integer",
+            "title": "Assigned"
+          },
+          "snoozed": {
+            "type": "integer",
+            "title": "Snoozed"
+          },
+          "needs_reply": {
+            "type": "integer",
+            "title": "Needs Reply"
+          },
+          "overdue": {
+            "type": "integer",
+            "title": "Overdue"
+          }
+        },
+        "type": "object",
+        "required": [
+          "open",
+          "unassigned",
+          "assigned",
+          "snoozed",
+          "needs_reply",
+          "overdue"
+        ],
+        "title": "CurrentLoad"
+      },
       "DirectoryContact": {
         "properties": {
           "id": {
@@ -11036,6 +11357,24 @@
         ],
         "title": "EscalationPolicyUpdate"
       },
+      "FirstReplyOutcomes": {
+        "properties": {
+          "due": {
+            "type": "integer",
+            "title": "Due"
+          },
+          "on_time": {
+            "type": "integer",
+            "title": "On Time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "due",
+          "on_time"
+        ],
+        "title": "FirstReplyOutcomes"
+      },
       "FirstReplyPolicy": {
         "properties": {
           "working_minutes": {
@@ -11155,6 +11494,80 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "InboxReport": {
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Since"
+          },
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/ReportAccount"
+            },
+            "type": "array",
+            "title": "Accounts"
+          },
+          "current": {
+            "$ref": "#/components/schemas/CurrentLoad"
+          },
+          "activity": {
+            "$ref": "#/components/schemas/Activity"
+          },
+          "first_reply": {
+            "$ref": "#/components/schemas/FirstReplyOutcomes"
+          },
+          "queues": {
+            "items": {
+              "$ref": "#/components/schemas/QueueLoad"
+            },
+            "type": "array",
+            "title": "Queues"
+          },
+          "queue_count": {
+            "type": "integer",
+            "title": "Queue Count"
+          },
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentActivity"
+            },
+            "type": "array",
+            "title": "Agents"
+          },
+          "agent_count": {
+            "type": "integer",
+            "title": "Agent Count"
+          },
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/ChannelActivity"
+            },
+            "type": "array",
+            "title": "Channels"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "since",
+          "accounts",
+          "current",
+          "activity",
+          "first_reply",
+          "queues",
+          "queue_count",
+          "agents",
+          "agent_count",
+          "channels"
+        ],
+        "title": "InboxReport"
       },
       "InviteAccept": {
         "properties": {
@@ -11906,6 +12319,75 @@
         ],
         "title": "PublicHelp"
       },
+      "QueueLoad": {
+        "properties": {
+          "open": {
+            "type": "integer",
+            "title": "Open"
+          },
+          "unassigned": {
+            "type": "integer",
+            "title": "Unassigned"
+          },
+          "assigned": {
+            "type": "integer",
+            "title": "Assigned"
+          },
+          "snoozed": {
+            "type": "integer",
+            "title": "Snoozed"
+          },
+          "needs_reply": {
+            "type": "integer",
+            "title": "Needs Reply"
+          },
+          "overdue": {
+            "type": "integer",
+            "title": "Overdue"
+          },
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Account Id"
+          },
+          "team_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team Id"
+          },
+          "team_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "open",
+          "unassigned",
+          "assigned",
+          "snoozed",
+          "needs_reply",
+          "overdue",
+          "account_id",
+          "team_id",
+          "team_name"
+        ],
+        "title": "QueueLoad"
+      },
       "ReplacementConfirmation": {
         "properties": {
           "replacement_id": {
@@ -11941,6 +12423,25 @@
           "replacement_id"
         ],
         "title": "ReplacementID"
+      },
+      "ReportAccount": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ReportAccount"
       },
       "Reset": {
         "properties": {

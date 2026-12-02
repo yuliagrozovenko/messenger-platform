@@ -2,12 +2,13 @@ import type { ReactNode } from 'react';
 import type { WorkspaceView } from './sessionLocation';
 import './ConsoleShell.css';
 
-export type ConsoleIcon = 'mark' | 'messages' | 'inbox' | 'billing' | 'access' | 'docs' | 'arrow' | 'shield' | 'team';
+export type ConsoleIcon = 'mark' | 'messages' | 'inbox' | 'reports' | 'billing' | 'access' | 'docs' | 'arrow' | 'shield' | 'team';
 
 const paths: Record<ConsoleIcon, ReactNode> = {
   mark: <><path d="M5 11a7 7 0 0 1 7-7h4a5 5 0 0 1 0 10h-6l-5 5v-8Z"/><path d="M9 10h8"/></>,
   messages: <><path d="M4 5h16v11H9l-5 4V5Z"/><path d="M8 9h8m-8 3h5"/></>,
   inbox: <><path d="M4 13 7 5h10l3 8v6H4v-6Z"/><path d="M4 13h5l1 2h4l1-2h5"/></>,
+  reports: <><path d="M4 4v16h16"/><path d="M8 16v-4m5 4V8m5 8V5"/></>,
   billing: <><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 10h18m-14 5h3"/></>,
   access: <><circle cx="9" cy="12" r="3"/><path d="M12 12h8m-3 0v3m3-3v2"/></>,
   docs: <><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4M9 12h6m-6 4h6"/></>,
@@ -39,6 +40,7 @@ export default function ConsoleShell({ lang, onLanguage, view, workspace, email,
     access: ru ? 'Управление доступом' : 'Manage access',
     messages: ru ? 'Лаборатория сообщений' : 'Message lab',
     inbox: ru ? 'Общий inbox' : 'Shared inbox',
+    reports: ru ? 'Отчёты' : 'Reports',
     billing: ru ? 'Подписка и лимиты' : 'Subscription and limits',
   };
   const brand = <a className="console-brand" href="/" aria-label="Messenger Platform">
