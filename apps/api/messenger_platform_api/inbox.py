@@ -48,7 +48,8 @@ async def ensure_conversation(session, *, tenant_id, account_id, destination_kin
     return row
 
 
-async def allocate_message_link(session, conversation, *, source="live", direction="outbound", incoming_text=None):
+async def allocate_message_link(session, conversation, *, source="live", direction="outbound", incoming_text=None,
+                                reopen_resolved=False):
     """Increment only for a new persisted message; replay/dedup/status never call."""
     values = {"next_sequence": cm.conversations.c.next_sequence + 1}
     if source == "live":
@@ -61,7 +62,7 @@ async def allocate_message_link(session, conversation, *, source="live", directi
                 from .inbox_merges import end_merge
                 from .inbox_transfers import end_transfer
                 scope = (session, conversation["tenant_id"], conversation["account_id"], conversation["id"], "incoming")
-                if await end_merge(*scope) or await end_transfer(*scope):
+                if await end_merge(*scope) or await end_transfer(*scope) or reopen_resolved:
                     values.update(status="open", control_version=cm.conversations.c.control_version + 1)
     row = (await session.execute(update(cm.conversations).where(
         cm.conversations.c.id == conversation["id"]).values(**values)

@@ -9,8 +9,10 @@ type Queue = Load & { account_id: string; team_id: string | null; team_name: str
 type Agent = { membership_id: string; role: string; revoked: boolean; open: number; replies: number; resolutions: number };
 type Channel = Activity & { open: number; connector: string };
 type ReplyOutcomes = { due: number; on_time: number };
+type Satisfaction = { responses: number; positive: number; average: number | null };
 type Report = {
   since: string; as_of: string; accounts: Account[]; current: Load; activity: Activity; first_reply: ReplyOutcomes;
+  csat: Satisfaction;
   queues: Queue[]; queue_count: number; agents: Agent[]; agent_count: number; channels: Channel[];
 };
 
@@ -22,10 +24,18 @@ function isActivity(value: unknown): value is Activity {
   return record(value) && integer(value.inbound) && integer(value.replies) && integer(value.resolutions);
 }
 
+function isSatisfaction(value: unknown): value is Satisfaction {
+  return record(value) && integer(value.responses) && integer(value.positive)
+    && value.positive <= value.responses
+    && (value.responses === 0 ? value.average === null
+      : typeof value.average === 'number' && value.average >= 1 && value.average <= 5);
+}
+
 function readReport(value: unknown): Report {
   if (!record(value) || !date(value.since) || !date(value.as_of) || !isLoad(value.current) || !isActivity(value.activity)
     || !record(value.first_reply) || !integer(value.first_reply.due) || !integer(value.first_reply.on_time)
     || value.first_reply.on_time > value.first_reply.due
+    || !isSatisfaction(value.csat)
     || !Array.isArray(value.accounts) || value.accounts.length > 1000
     || !value.accounts.every(row => record(row) && uuid(row.id) && text(row.name, 100))
     || !integer(value.queue_count) || !integer(value.agent_count)
@@ -67,6 +77,8 @@ export default function InboxReports({ lang, workspace, locale, timezone: zone, 
   const t = (ru: string, en: string) => lang === 'ru' ? ru : en;
   const fmt = formatter(lang, timezone(zone), locale);
   const number = new Intl.NumberFormat(lang);
+  const percent = new Intl.NumberFormat(lang, { style: 'percent' });
+  const average = new Intl.NumberFormat(lang, { maximumFractionDigits: 2 });
   const count = (value: number) => number.format(value);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [account, setAccount] = useState('');
@@ -207,17 +219,23 @@ export default function InboxReports({ lang, workspace, locale, timezone: zone, 
     {report && <>
       <div className="report-metrics">
         <div className="panel report-metric"><span>{t('Открыто сейчас', 'Open now')}</span><strong>{count(report.current.open)}</strong>
-          <small>{count(report.current.needs_reply)} {t('ожидают ответа', 'awaiting reply')}</small></div>
+          <small>{t('Ждут ответа', 'Awaiting reply')} · {count(report.current.needs_reply)}</small></div>
         <div className="panel report-metric"><span>{t('Входящие', 'Incoming messages')}</span><strong>{count(report.activity.inbound)}</strong>
           <small>{t('За выбранный период', 'During the selected period')}</small></div>
         <div className="panel report-metric"><span>{t('Ответы операторов', 'Agent replies')}</span><strong>{count(report.activity.replies)}</strong>
           <small>{t('Подтверждены каналом', 'Confirmed by the channel')}</small></div>
         <div className="panel report-metric"><span>{t('Первый ответ в срок', 'First reply on time')}</span>
-          <strong>{report.first_reply.due ? new Intl.NumberFormat(lang, { style: 'percent' })
-            .format(report.first_reply.on_time / report.first_reply.due) : '—'}</strong>
+          <strong>{report.first_reply.due ? percent.format(report.first_reply.on_time / report.first_reply.due) : '—'}</strong>
           <small>{report.first_reply.due ? t(`${count(report.first_reply.on_time)} из ${count(report.first_reply.due)} сроков за период`,
             `${count(report.first_reply.on_time)} of ${count(report.first_reply.due)} deadlines in the period`)
             : t('За период сроки не наступали', 'No deadlines elapsed in this period')}</small>
+        </div>
+        <div className="panel report-metric" aria-label={t('Оценки поддержки', 'Support ratings')}>
+          <span>{t('Довольны поддержкой', 'Satisfied with support')}</span>
+          <strong>{report.csat.responses ? percent.format(report.csat.positive / report.csat.responses) : '—'}</strong>
+          <small>{report.csat.average === null ? t('За период оценок нет', 'No ratings in this period')
+            : t(`Средняя ${average.format(report.csat.average)} из 5 · всего ${count(report.csat.responses)}`,
+              `Average ${average.format(report.csat.average)} out of 5 · ${count(report.csat.responses)} ratings`)}</small>
         </div>
       </div>
       <ReportTable heading={t('Очереди сейчас', 'Current queues')} empty={empty}

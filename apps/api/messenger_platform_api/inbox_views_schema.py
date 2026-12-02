@@ -28,6 +28,8 @@ AUTO_REPLY_POLICIES = f"{SCHEMA}.auto_reply_policies"
 AUTO_REPLY_SENDS = f"{SCHEMA}.auto_reply_sends"
 WEB_CHAT_SITES = f"{SCHEMA}.web_chat_sites"
 WEB_CHAT_SESSIONS = f"{SCHEMA}.web_chat_sessions"
+WEB_CHAT_FEEDBACK = f"{SCHEMA}.web_chat_feedback_settings"
+WEB_CHAT_RATINGS = f"{SCHEMA}.web_chat_ratings"
 HELP_ARTICLES = f"{SCHEMA}.help_articles"
 
 
@@ -762,6 +764,55 @@ async def install(url: str, runtime_role: str) -> None:
                 await connection.exec_driver_sql(
                     f"CREATE POLICY web_chat_delete ON {WEB_CHAT_SESSIONS} FOR DELETE USING ({scope})")
                 await connection.exec_driver_sql(f'GRANT DELETE ON {WEB_CHAT_SESSIONS} TO "{runtime_role}"')
+            feedback_exists = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{WEB_CHAT_RATINGS}') IS NOT NULL")).scalar_one()
+            if not feedback_exists:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {WEB_CHAT_FEEDBACK} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        enabled boolean NOT NULL,
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        PRIMARY KEY (tenant_id, account_id),
+                        FOREIGN KEY (tenant_id, account_id)
+                            REFERENCES public.messenger_accounts (tenant_id, id) ON DELETE CASCADE
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {WEB_CHAT_RATINGS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        conversation_id uuid NOT NULL,
+                        inbound_sequence bigint NOT NULL CHECK (inbound_sequence > 0),
+                        resolution_version bigint NOT NULL CHECK (resolution_version > 1),
+                        score smallint NOT NULL CHECK (score BETWEEN 1 AND 5),
+                        synthetic boolean NOT NULL,
+                        submitted_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+                        PRIMARY KEY (tenant_id, account_id, conversation_id, inbound_sequence),
+                        FOREIGN KEY (tenant_id, account_id, conversation_id, resolution_version)
+                            REFERENCES public.conversation_changes (tenant_id, account_id, conversation_id, control_version)
+                            ON DELETE CASCADE
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE INDEX ix_web_chat_rating_period ON {WEB_CHAT_RATINGS}
+                        (tenant_id, account_id, synthetic, submitted_at)
+                """)
+                tenant = "tenant_id=NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+                for resource, setting in ((WEB_CHAT_FEEDBACK, "web_chat_feedback_account"),
+                                          (WEB_CHAT_RATINGS, "web_chat_rating_account")):
+                    scope = f"{tenant} AND account_id=NULLIF(current_setting('app.{setting}', true), '')::uuid"
+                    await connection.exec_driver_sql(f"ALTER TABLE {resource} ENABLE ROW LEVEL SECURITY")
+                    await connection.exec_driver_sql(f"ALTER TABLE {resource} FORCE ROW LEVEL SECURITY")
+                    await connection.exec_driver_sql(
+                        f"CREATE POLICY feedback_read ON {resource} FOR SELECT USING ({tenant})")
+                    await connection.exec_driver_sql(
+                        f"CREATE POLICY feedback_insert ON {resource} FOR INSERT WITH CHECK ({scope})")
+                    await connection.exec_driver_sql(f'GRANT SELECT, INSERT ON {resource} TO "{runtime_role}"')
+                    if resource == WEB_CHAT_FEEDBACK:
+                        await connection.exec_driver_sql(f"CREATE POLICY feedback_update ON {resource} FOR UPDATE "
+                                                        f"USING ({scope}) WITH CHECK ({scope})")
+                        await connection.exec_driver_sql(f'GRANT UPDATE ON {resource} TO "{runtime_role}"')
             help_exists = (await connection.exec_driver_sql(
                 f"SELECT to_regclass('{HELP_ARTICLES}') IS NOT NULL")).scalar_one()
             if not help_exists:

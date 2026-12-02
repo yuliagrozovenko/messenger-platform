@@ -20,6 +20,7 @@ from .inbox_realtime import append_refresh, prepare_stream
 from .inbox_views_schema import WEB_CHAT_SESSIONS, WEB_CHAT_SITES
 from .management import record
 from .provider_inbox import publish_event
+from .web_chat_feedback import VisitorFeedback, feedback_offer
 
 _COOKIE = "mp_web_chat"
 _LIFETIME = timedelta(days=7)
@@ -60,6 +61,7 @@ class VisitorThread(BaseModel):
     title: str
     visitor: bool
     items: list[VisitorMessage]
+    feedback: VisitorFeedback | None = None
 
 
 def web_chat_synthetic(settings):
@@ -74,7 +76,7 @@ async def _write_scope(session, account_id):
     await session.execute(text("SELECT set_config('app.web_chat_account', :account, true)"), {"account": str(account_id)})
 
 
-def _account_query(tenant_id, account_id):
+def web_chat_account_query(tenant_id, account_id):
     return select(m.accounts).where(m.accounts.c.tenant_id == tenant_id, m.accounts.c.id == account_id,
                                      m.accounts.c.connector_type == "web_chat")
 
@@ -87,7 +89,7 @@ async def _settings(session, tenant_id, account_id):
 
 
 async def active_web_chat_site(session, workspace, account, publication, *, write=False):
-    query = _account_query(workspace, account)
+    query = web_chat_account_query(workspace, account)
     query = query.with_for_update(key_share=True) if write else query.with_for_update(read=True)
     row = (await session.execute(query)).mappings().first()
     if row is None or row["status"] != "connected" or not await web_chat_installed(session):
@@ -98,7 +100,7 @@ async def active_web_chat_site(session, workspace, account, publication, *, writ
     return row
 
 
-async def _visitor(session, request, params):
+async def web_chat_visitor(session, request, params):
     cookie = request.cookies.get(_COOKIE, "")
     if not _VISITOR_TOKEN.fullmatch(cookie):
         return None
@@ -159,7 +161,7 @@ def router(authenticate):
     @routes.get("/v1/accounts/{account_id}/web-chat", response_model=WebChatState)
     async def get_settings(account_id: UUID, request: Request, auth=Depends(authenticate)):
         key, member = await catalog_read_scope(auth, request, account_id, action="inbox:manage")
-        account = (await auth.session.execute(_account_query(auth.tenant_id, account_id))).mappings().first()
+        account = (await auth.session.execute(web_chat_account_query(auth.tenant_id, account_id))).mappings().first()
         if account is None:
             raise HTTPException(404, "web_chat_unavailable")
         installed = await web_chat_installed(auth.session)
@@ -203,18 +205,22 @@ def router(authenticate):
 
     base = "/v1/web-chat/{workspace}/{account}/{publication}"
 
-    @routes.get(base + "/messages", response_model=VisitorThread)
+    @routes.get(base + "/messages", response_model=VisitorThread, response_model_exclude_unset=True)
     async def guest_messages(workspace: UUID, account: UUID, publication: UUID, request: Request):
         async with tenant_session(request.app.state.engine, workspace) as session:
             row = await active_web_chat_site(session, workspace, account, publication)
             params = {"tenant": workspace, "account": account, "publication": publication}
-            visitor = await _visitor(session, request, params)
+            visitor = await web_chat_visitor(session, request, params)
             if visitor is None:
                 return VisitorThread(title=row["name"], visitor=False, items=[])
             query = _visitor_messages(workspace, account, visitor).where(or_(m.messages.c.direction == "inbound",
                 m.messages.c.reply_confirmed_at.is_not(None))).order_by(m.messages.c.conversation_sequence.desc()).limit(100)
             messages = list((await session.execute(query)).mappings())
-            return VisitorThread(title=row["name"], visitor=True, items=[_message_view(message) for message in reversed(messages)])
+            thread = VisitorThread(title=row["name"], visitor=True, items=[_message_view(message) for message in reversed(messages)])
+            offer = await feedback_offer(session, workspace, account, visitor)
+            if offer is not None:
+                thread.feedback = VisitorFeedback.model_validate(offer)
+            return thread
 
     @routes.post(base + "/session", status_code=204)
     async def guest_session(workspace: UUID, account: UUID, publication: UUID, request: Request, response: Response):
@@ -222,7 +228,7 @@ def router(authenticate):
         async with tenant_session(request.app.state.engine, workspace) as session:
             await active_web_chat_site(session, workspace, account, publication, write=True)
             params = {"tenant": workspace, "account": account, "publication": publication}
-            if await _visitor(session, request, params) is not None:
+            if await web_chat_visitor(session, request, params) is not None:
                 return
             await _write_scope(session, account)
             await session.execute(text(f"""
@@ -252,7 +258,7 @@ def router(authenticate):
         async with tenant_session(request.app.state.engine, workspace) as session:
             site = await active_web_chat_site(session, workspace, account, publication, write=True)
             params = {"tenant": workspace, "account": account, "publication": publication}
-            visitor = await _visitor(session, request, params)
+            visitor = await web_chat_visitor(session, request, params)
             if visitor is None:
                 raise HTTPException(401, "web_chat_visitor_required")
             provider_id = f"web:{body.message_id}"
@@ -268,7 +274,8 @@ def router(authenticate):
             conversation = await ensure_conversation(session, tenant_id=workspace, account_id=account,
                 destination_kind="chat", destination_id=str(visitor), synthetic=synthetic, authenticated_incoming=True)
             realtime = await prepare_stream(session, workspace, account, synthetic=synthetic)
-            linkage = await allocate_message_link(session, conversation, direction="inbound", incoming_text=body.text)
+            linkage = await allocate_message_link(session, conversation, direction="inbound",
+                                                  incoming_text=body.text, reopen_resolved=True)
             message = (await session.execute(insert(m.messages).values(id=uuid4(), tenant_id=workspace,
                 account_id=account, actor_origin="external_contact", direction="inbound", chat_id=str(visitor),
                 destination_kind="chat", destination_id=str(visitor), synthetic=synthetic, text=body.text,

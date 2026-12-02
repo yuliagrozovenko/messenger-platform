@@ -12,10 +12,10 @@ from sqlalchemy.exc import DBAPIError
 
 from .inbox import read_deadlines
 from .inbox_catalog import catalog_read_scope
-from .inbox_views_schema import FIRST_REPLY_CLOCKS, SNOOZES, TEAM_ASSIGNMENTS, TEAMS, TRANSFERS
+from .inbox_views_schema import FIRST_REPLY_CLOCKS, SNOOZES, TEAM_ASSIGNMENTS, TEAMS, TRANSFERS, WEB_CHAT_RATINGS
 
 _DISPLAY_LIMIT = 50
-_RESOURCES = (FIRST_REPLY_CLOCKS, SNOOZES, TEAM_ASSIGNMENTS, TEAMS, TRANSFERS)
+_RESOURCES = (FIRST_REPLY_CLOCKS, SNOOZES, TEAM_ASSIGNMENTS, TEAMS, TRANSFERS, WEB_CHAT_RATINGS)
 
 
 class ReportAccount(BaseModel):
@@ -63,6 +63,12 @@ class FirstReplyOutcomes(BaseModel):
     on_time: int
 
 
+class CustomerSatisfaction(BaseModel):
+    responses: int
+    positive: int
+    average: float | None
+
+
 class InboxReport(BaseModel):
     as_of: datetime
     since: datetime
@@ -70,6 +76,7 @@ class InboxReport(BaseModel):
     current: CurrentLoad
     activity: Activity
     first_reply: FirstReplyOutcomes
+    csat: CustomerSatisfaction
     queues: list[QueueLoad]
     queue_count: int
     agents: list[AgentActivity]
@@ -158,6 +165,11 @@ _REPORT = text(f"""
         FROM report_period w CROSS JOIN scope a JOIN {FIRST_REPLY_CLOCKS} f ON f.account_id=a.id
         JOIN public.conversations c ON (c.tenant_id, c.account_id, c.id)=(f.tenant_id, f.account_id, f.conversation_id)
         WHERE f.tenant_id=:tenant AND c.synthetic=:synthetic AND f.due_at>=w.since AND f.due_at<w.as_of
+    ), csat AS (
+        SELECT count(*) AS responses, count(*) FILTER (WHERE r.score>=4) AS positive,
+            round(avg(r.score), 2)::double precision AS average
+        FROM report_period w CROSS JOIN scope a JOIN {WEB_CHAT_RATINGS} r ON r.account_id=a.id
+        WHERE r.tenant_id=:tenant AND r.synthetic=:synthetic AND r.submitted_at>=w.since AND r.submitted_at<w.as_of
     ), current_load AS (SELECT {_LOAD_COLUMNS} FROM live_queues),
     activity AS (
         SELECT COALESCE(sum(inbound), 0)::bigint AS inbound,
@@ -166,14 +178,14 @@ _REPORT = text(f"""
     )
     SELECT w.as_of, w.since, EXISTS (SELECT 1 FROM scope) AS has_scope,
         ARRAY(SELECT to_jsonb(a) FROM (SELECT id, name FROM accounts ORDER BY lower(name), id) a) AS accounts,
-        to_jsonb(l) AS current, to_jsonb(ac) AS activity, to_jsonb(fr) AS first_reply,
+        to_jsonb(l) AS current, to_jsonb(ac) AS activity, to_jsonb(fr) AS first_reply, to_jsonb(csat) AS csat,
         ARRAY(SELECT to_jsonb(q) FROM queue_load q ORDER BY q.open DESC, q.account_id, q.team_id LIMIT {_DISPLAY_LIMIT}) AS queues,
         (SELECT count(*) FROM queue_load) AS queue_count,
         ARRAY(SELECT to_jsonb(ag) FROM agents ag ORDER BY ag.replies DESC, ag.resolutions DESC, ag.open DESC, ag.membership_id
             LIMIT {_DISPLAY_LIMIT}) AS agents,
         (SELECT count(*) FROM agents) AS agent_count,
         ARRAY(SELECT to_jsonb(ch) FROM channels ch ORDER BY ch.inbound DESC, ch.open DESC, ch.connector) AS channels
-    FROM report_period w CROSS JOIN current_load l CROSS JOIN activity ac CROSS JOIN first_reply fr
+    FROM report_period w CROSS JOIN current_load l CROSS JOIN activity ac CROSS JOIN first_reply fr CROSS JOIN csat
 """)
 
 
@@ -204,7 +216,7 @@ async def _read_report(auth, request, account_id, days, sample):
 _CSV_FIELDS = ["section", "sample", "since", "as_of", "filter_account_id", "account_id", "account_name",
     "team_id", "team_name", "membership_id", "role", "revoked", "connector", "open", "unassigned",
     "assigned", "snoozed", "needs_reply", "overdue", "inbound", "replies", "resolutions", "due",
-    "on_time", "queue_count", "agent_count"]
+    "on_time", "queue_count", "agent_count", "csat_responses", "csat_positive", "csat_average"]
 
 
 def _spreadsheet_text(value):
@@ -221,7 +233,9 @@ def _export(report, account_id, sample):
     period = {"sample": sample, "since": report.since.isoformat(), "as_of": report.as_of.isoformat(),
               "filter_account_id": account_id}
     writer.writerow({"section": "total", **period, **report.current.model_dump(), **report.activity.model_dump(),
-                     **report.first_reply.model_dump(), "queue_count": report.queue_count, "agent_count": report.agent_count})
+                     **report.first_reply.model_dump(), "queue_count": report.queue_count, "agent_count": report.agent_count,
+                     "csat_responses": report.csat.responses, "csat_positive": report.csat.positive,
+                     "csat_average": report.csat.average})
     names = {account.id: _spreadsheet_text(account.name) for account in report.accounts}
     for row in report.queues:
         writer.writerow({"section": "queue", **period, **row.model_dump(), "account_name": names[row.account_id],

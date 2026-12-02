@@ -3,11 +3,18 @@ import { integer, record, Unconfirmed, usePrivatePanel, uuid, type PrivateReques
 import { useInboxRefresh } from './inboxRefresh';
 
 type Publication = { publication_id: string | null; version: number; ready: boolean };
+type Feedback = { available: boolean; enabled: boolean; version: number };
 
 function parsePublication(value: unknown): Publication {
   if (!record(value) || (value.publication_id !== null && !uuid(value.publication_id)) || !integer(value.version)
     || typeof value.ready !== 'boolean') throw new Unconfirmed();
   return { publication_id: value.publication_id, version: value.version, ready: value.ready };
+}
+
+function parseFeedback(value: unknown): Feedback {
+  if (!record(value) || typeof value.available !== 'boolean' || typeof value.enabled !== 'boolean'
+    || !integer(value.version)) throw new Unconfirmed();
+  return { available: value.available, enabled: value.enabled, version: value.version };
 }
 
 export default function InboxWebChat({ account, workspace, lang, request }: {
@@ -16,10 +23,12 @@ export default function InboxWebChat({ account, workspace, lang, request }: {
   const t = (ru: string, en: string) => lang === 'ru' ? ru : en;
   const panel = usePrivatePanel(request);
   const [settings, setSettings] = useState<Publication | null>(null);
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const pending = useRef(false);
   const path = `/v1/accounts/${account}/web-chat`;
+  const feedbackPath = `${path}-feedback`;
   const heading = t('Публикация веб-чата', 'Web chat publication');
   const link = settings?.publication_id ? `${window.location.origin}/chat/${workspace}/${account}/${settings.publication_id}` : '';
 
@@ -37,8 +46,26 @@ export default function InboxWebChat({ account, workspace, lang, request }: {
   }
 
   function load(background = false) {
-    return perform(async () => setSettings(parsePublication(await panel.api(path,
-      background ? { headers: { 'X-MP-Background': '1' } } : undefined))), background);
+    return perform(async () => {
+      const init = background ? { headers: { 'X-MP-Background': '1' } } : undefined;
+      const [publication, policy] = await Promise.all([panel.api(path, init), panel.api(feedbackPath, init)]);
+      setSettings(parsePublication(publication));
+      setFeedback(parseFeedback(policy));
+    }, background);
+  }
+
+  function toggleFeedback() {
+    if (!feedback?.available || feedback.version >= Number.MAX_SAFE_INTEGER) return;
+    const enabled = !feedback.enabled;
+    setNotice('');
+    void perform(async () => {
+      const saved = parseFeedback(await panel.api(feedbackPath, { method: 'PUT', body: JSON.stringify({
+        enabled, expected_version: feedback.version,
+      }) }));
+      if (!saved.available || saved.enabled !== enabled || saved.version !== feedback.version + 1) throw new Unconfirmed();
+      setFeedback(saved);
+      setNotice(enabled ? t('Сбор оценок включён.', 'Feedback is enabled.') : t('Сбор оценок выключен.', 'Feedback is disabled.'));
+    });
   }
 
   useInboxRefresh(['catalog', 'thread'], () => load(true), true, !busy);
@@ -70,9 +97,17 @@ export default function InboxWebChat({ account, workspace, lang, request }: {
           {t('Страница посетителя', 'Visitor page')}</a>}
       </div>
     </>}
+    {feedback?.available && <section className="inbox-web-chat-feedback" aria-label={t('Оценки поддержки', 'Support feedback')}>
+      <h4>{t('Оценки поддержки', 'Support feedback')}</h4>
+      <p className="muted small">{t('После закрытия обращения посетитель сможет поставить оценку от 1 до 5.',
+        'Visitors can rate their support experience from 1 to 5 after resolution.')}</p>
+      <button className="secondary" type="button" disabled={busy || feedback.version >= Number.MAX_SAFE_INTEGER}
+        onClick={toggleFeedback}>{feedback.enabled ? t('Выключить сбор оценок', 'Turn off feedback')
+          : t('Включить сбор оценок', 'Turn on feedback')}</button>
+    </section>}
     {notice && <p role="status">{notice}</p>}
     {panel.error && <p className="feedback error" role="alert">{panel.error.startsWith('409')
       ? t('Состояние изменилось. Обновите настройки.', 'The state changed. Refresh the settings.')
-      : t('Не удалось подтвердить публикацию.', 'Could not confirm the publication.')}</p>}
+      : t('Не удалось подтвердить настройки веб-чата.', 'Could not confirm the web chat settings.')}</p>}
   </section>;
 }

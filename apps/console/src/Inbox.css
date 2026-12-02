@@ -147,6 +147,10 @@
 .inbox-help-editor { min-width: 0; }
 .inbox-help-editor textarea { width: 100%; resize: vertical; }
 .inbox-help-editor > a { display: inline-block; margin-top: 12px; }
+.inbox-web-chat-feedback { margin-top: 16px; padding-top: 14px; border-top: 1px solid #e6e8f1; }
+.inbox-web-chat-feedback h4 { margin: 0 0 6px; }
+.inbox-web-chat-feedback p { margin: 0 0 12px; }
+.inbox-web-chat-feedback button { width: auto; }
 @media (max-width: 680px) { .inbox-help-grid { grid-template-columns: minmax(0, 1fr); } }
 .inbox-rule-editor label { align-self: end; margin: 0; }
 .inbox-rule-editor .inbox-check { align-self: center; }
