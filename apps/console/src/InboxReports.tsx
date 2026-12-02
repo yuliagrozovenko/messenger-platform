@@ -94,7 +94,7 @@ export default function InboxReports({ lang, workspace, locale, timezone: zone, 
   invalidSession.current = onSessionInvalid;
   const accountNames = new Map(accounts.map(item => [item.id, item.name]));
   const connectors: Record<string, string> = { simulator: t('Симулятор', 'Simulator'), web_chat: t('Веб-чат', 'Web chat'),
-    whatsapp: 'WhatsApp', max: 'MAX', telegram: 'Telegram', email: 'Email' };
+    whatsapp: 'WhatsApp', max: 'MAX', telegram: 'Telegram', telegram_bot_api: t('Тестовый Telegram', 'Test Telegram'), email: 'Email' };
   const agentRoles: Record<string, string> = { owner: t('Владелец', 'Owner'), admin: t('Администратор', 'Admin'),
     supervisor: t('Руководитель', 'Supervisor'), operator: t('Оператор', 'Operator') };
   const empty = t('Нет данных для выбранных фильтров.', 'No data matches these filters.');

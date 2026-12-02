@@ -181,6 +181,7 @@ async def synthetic_max_accounts(session, accounts):
 
 
 def create_app(settings=None, engine=None, identity_engine=None, *, max_identity_probe=None):
+    from .telegram_test import TELEGRAM_BOT, telegram_reply_ready, telegram_test_available
     settings = settings or Settings.from_env()
     media_service = None
     media_process_owner = None
@@ -395,8 +396,9 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
         synthetic_max = await synthetic_max_accounts(auth.session, rows)
         from .web_chat import web_chat_synthetic
         return {"items": [{"id": str(r["id"]), "name": r["name"], "connector_type": r["connector_type"],
-                           "status": r["status"], "synthetic": r["connector_type"] == "simulator" or r["id"] in synthetic_max
-                           or (r["connector_type"] == "web_chat" and web_chat_synthetic(settings))} for r in rows]}
+                           "status": r["status"], "synthetic": r["connector_type"] in {"simulator", TELEGRAM_BOT} or r["id"] in synthetic_max
+                           or (r["connector_type"] == "web_chat" and web_chat_synthetic(settings))} for r in rows],
+                **({"telegram_test_available": True} if telegram_test_available(settings) else {})}
 
     @app.get("/v1/accounts/{account_id}/capabilities")
     async def capabilities(account_id: UUID, auth: Auth = Depends(authenticate)):
@@ -407,7 +409,10 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
         if account["connector_type"]!="simulator":
             from messenger_contracts.capabilities import capabilities_for
             from messenger_contracts.models import ConnectorType
-            result = {"account_id":str(account_id),**capabilities_for(ConnectorType(account["connector_type"])).model_dump(mode="json")}
+            result = {"account_id": str(account_id), **capabilities_for(ConnectorType(account["connector_type"]),
+                telegram_test=telegram_test_available(settings)).model_dump(mode="json")}
+            if account["connector_type"] == TELEGRAM_BOT:
+                result["test_only"] = True
             if account["connector_type"] == "web_chat":
                 from .web_chat import web_chat_synthetic
                 result["synthetic"] = web_chat_synthetic(settings)
@@ -474,6 +479,18 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
                 raise HTTPException(409, "capability_not_supported")
             if account["status"] != "connected" and not body.queue_if_offline:
                 raise HTTPException(409, "account_not_ready")
+        elif account["connector_type"] == TELEGRAM_BOT:
+            from messenger_contracts.telegram import TelegramContractError, send_message_body
+            if not telegram_test_available(settings):
+                raise HTTPException(409, "capability_not_supported")
+            if account["status"] != "connected":
+                raise HTTPException(409, "account_not_ready")
+            if not telegram_reply_ready(account["status"], conversation, settings):
+                raise HTTPException(409, "telegram_chat_unavailable")
+            try:
+                send_message_body(destination_id, body.content.text)
+            except TelegramContractError as error:
+                raise HTTPException(422, str(error)) from None
         elif account["connector_type"] == "max_bot_api" and app.state.max_connection_service.synthetic_enabled:
             from messenger_connector_max.text_transport import UserDestination, ChatDestination
             from messenger_connector_max.provider_payload import MaxContractError
@@ -532,7 +549,7 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
             expires_at=expires_at, not_before=not_before)
         row = await enqueue_outbound(auth.session, conversation, values, period["id"],
             connection_id=connection["id"] if connection is not None else None,
-            generation=account["generation"] if connection is not None else None)
+            generation=account["generation"] if connection is not None or account["connector_type"] == TELEGRAM_BOT else None)
         if auth.key_id:
             await auth.session.execute(update(m.api_keys).where(m.api_keys.c.id==auth.key_id).values(last_used_at=now))
         await append_refresh(auth.session, realtime, ("list", "thread", "attention"))

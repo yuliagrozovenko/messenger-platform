@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
-from sqlalchemy import func, insert, literal_column, or_, select, text, tuple_, update
+from sqlalchemy import and_, func, insert, literal_column, or_, select, text, tuple_, update
 
 from . import conversation_models as cm, models as m
 from .identity import current_user
@@ -288,6 +288,9 @@ def router(authenticate, send):
         query = select(cm.conversations).where(
             cm.conversations.c.id == conversation_id, cm.conversations.c.account_id.in_(auth.account_ids))
         if include_inbox_metadata:
+            query = query.add_columns(m.accounts.c.connector_type, m.accounts.c.status.label("account_status")).join(
+                m.accounts, and_(m.accounts.c.tenant_id == cm.conversations.c.tenant_id,
+                                 m.accounts.c.id == cm.conversations.c.account_id))
             if await snooze_installed(auth.session):
                 query, _ = select_snooze(query)
             if await teams_installed(auth.session):
@@ -554,6 +557,10 @@ def router(authenticate, send):
         result = await decorate(auth, row)
         contact_id = row["primary_contact_id"]
         if auth.key_id is None and "inbox:read" in auth.actions:
+            from .telegram_test import TELEGRAM_BOT, telegram_reply_ready
+            if (row["connector_type"] == TELEGRAM_BOT and "reply" in result["allowed_actions"]
+                    and not telegram_reply_ready(row["account_status"], row, request.app.state.settings)):
+                result["allowed_actions"].remove("reply")
             if getattr(request.app.state, "media_upload_service", None) is not None:
                 result["media_uploads_available"] = True
             if await follows_installed(auth.session):

@@ -2,8 +2,7 @@
 
 `messenger_platform_api.connector_ingress:app` — отдельное ASGI-приложение.
 Его нельзя монтировать в публичный клиентский API или публиковать через frontend proxy.
-На этой поставке включён только simulator в APP_ENV=development/test; все MAX/WhatsApp ingress
-остаются disabled. Реальный provider webhook verification/routing ещё не реализован.
+В development и test доступен симулятор. Для тестовых обновлений Telegram применяется отдельный флаг и маршрут.
 
 Контроллер вызывает `issue_connector_credential(engine, settings, tenant_id=UUID,
 account_id=UUID, generation=int, actor_user_id=UUID|None)` через доверенную внутреннюю функцию.
@@ -52,3 +51,23 @@ Read не регрессирует в delivered/provider_accepted/failed; delive
 
 Проверки: `python scripts/local.py test tests/test_provider_inbox.py -q`.
 Они используют отдельную PostgreSQL test DB и runtime role, не SQLite и не настоящий мессенджер.
+
+## Тестовый Telegram
+
+При `TELEGRAM_TEST_ENABLED=1` в development и test доступен
+`POST /internal/v1/telegram-test/updates`. Контроллер выдаёт scoped
+credential подключённого тестового аккаунта. Запрос использует
+`Authorization: Connector <credential>` и синтетическое Bot API
+обновление с полями `update_id` и `message`. В сообщении обязательны
+`message_id`, `date` в секундах Unix, `text`, `chat.type=private`,
+положительный целочисленный `chat.id` и совпадающий `from.id`
+с `from.is_bot=false`. Повтор обновления возвращает сохранённый
+receipt. Повтор сообщения после смены поколения сохраняет прежний
+диалог и сообщение.
+
+Ответы ставятся в общую очередь Inbox и направляются только в
+личные чаты, откуда уже поступил текст. Worker записывает
+`provider_accepted` с отметкой `synthetic=true` после проверки
+синтетического ответа в формате Bot API. Смена поколения блокирует
+ожидающие ответы и отзывает доступ прежнего credential.
+[Telegram Bot API](https://core.telegram.org/bots/api)

@@ -20,6 +20,7 @@ from .inbox_models import connector_credentials, provider_inbox, delivery_eviden
 from .security import utcnow, verify_key
 from .webhook_policy import eligible_endpoints
 from .inbox import ensure_conversation, allocate_message_link
+from .telegram_test import TELEGRAM_BOT, telegram_test_available
 
 
 class IngressError(Exception):
@@ -79,6 +80,8 @@ def parse_connector_token(token):
 
 
 def require_enabled(connector_type, settings):
+    if connector_type == TELEGRAM_BOT and telegram_test_available(settings):
+        return
     if connector_type != "simulator" or settings.environment not in ("development", "test"):
         raise IngressError("connector_ingress_disabled")
 
@@ -240,12 +243,16 @@ async def apply_status(session, grant, event, receipt_id, settings):
     return "processed", None, message["id"]
 
 
-async def ingest_event(engine, settings, token, event: IncomingText | StatusReceipt):
+async def ingest_event(engine, settings, token, event: IncomingText | StatusReceipt, *, connector_type="simulator"):
     tenant_id, _ = parse_connector_token(token)
     payload = event.model_dump(mode="json")
     payload_hash = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     async with tenant_session(engine, tenant_id) as session:
         grant = await authenticate_connector(session, token, settings)
+        if grant.connector_type != connector_type:
+            raise IngressError("invalid_connector_credential", 401)
+        if connector_type == TELEGRAM_BOT and (not isinstance(event, IncomingText) or event.source != "live"):
+            raise IngressError("invalid_provider_event", 422)
         # Same lock order as the worker: account before message. A generation
         # change and receipt processing cannot silently race under this boundary.
         account = (await session.execute(select(m.accounts).where(m.accounts.c.id == grant.account_id)
@@ -260,6 +267,8 @@ async def ingest_event(engine, settings, token, event: IncomingText | StatusRece
         if account["connector_type"] != grant.connector_type:
             raise IngressError("connector_identity_mismatch")
         if account["status"] in ("deleting", "deleted", "suspended"):
+            raise IngressError("account_ingress_disabled")
+        if connector_type == TELEGRAM_BOT and account["status"] != "connected":
             raise IngressError("account_ingress_disabled")
         existing = (await session.execute(select(provider_inbox).where(provider_inbox.c.account_id == grant.account_id,
             provider_inbox.c.generation == grant.generation, provider_inbox.c.connector_type == grant.connector_type,
@@ -288,3 +297,14 @@ async def ingest_event(engine, settings, token, event: IncomingText | StatusRece
         await authenticate_connector(session, token, settings, lock=True)
     # Acknowledgement happens only after receipt + projection + events commit.
     return result
+
+
+async def ingest_telegram_update(engine, settings, token, body):
+    from messenger_contracts.telegram import TelegramContractError, read_update
+    try:
+        incoming = read_update(body)
+    except TelegramContractError as error:
+        raise IngressError(str(error), 422) from None
+    event = IncomingText(provider_event_id=str(incoming.update_id), provider_message_id=str(incoming.message_id),
+        provider_chat_id=str(incoming.chat_id), occurred_at=incoming.occurred_at, text=incoming.text)
+    return await ingest_event(engine, settings, token, event, connector_type=TELEGRAM_BOT)

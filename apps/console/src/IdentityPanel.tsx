@@ -12,6 +12,7 @@ export type UserSession={workspaceId:string;workspaceName?:string;csrf:string;em
 type IdentityStatus={id?:string;locale?:string;timezone?:string;mfa_verified:boolean;mfa_enrolled?:boolean;mfa_enrollment_expires_at?:string|null;session_id?:string;authentication_method?:string;recovery_codes_remaining?:number;recovery_replacement_expires_at?:string|null;mfa_replacement?:MfaReplacement|null};
 type Workspace={id:string;name:string;region:string;role:string};
 type Account={id:string;name:string;connector_type:string;status:string};
+type LocalConnector = 'simulator' | 'web_chat' | 'telegram_bot_api';
 type Scope = { session: number; workspace: number };
 type SimulatorOperation = 'start' | 'stop' | 'restart';
 class ContextChanged extends Error {}
@@ -54,12 +55,13 @@ export default function IdentityPanel({lang,onOpen,onAuthenticated,onWorkspaceCh
   const userLocale=useRef(initialSession?.locale),userTimezone=useRef(initialSession?.timezone);
   const [workspaces,setWorkspaces]=useState<Workspace[]>([]);const [workspace,setWorkspace]=useState('');const [workspaceName,setWorkspaceName]=useState('');
   const [accounts,setAccounts]=useState<Account[]>([]);const [accountName,setAccountName]=useState('');const [account,setAccount]=useState('');
+  const [telegramTestAvailable,setTelegramTestAvailable]=useState(false);
   const [teamOpen,setTeamOpen]=useState(false);
   const [simulatorConfirmation,setSimulatorConfirmation]=useState<SimulatorOperation|null>(null);
   const [unknownSimulator,setUnknownSimulator]=useState('');
   const [keyLabel,setKeyLabel]=useState('Integration');const [keySecret,setKeySecret]=useState('');
   const [keyRevision,setKeyRevision]=useState(0);
-  const simulatorCreation=useRef<{name:string;id:string;connector:'simulator'|'web_chat'}|null>(null);
+  const simulatorCreation=useRef<{name:string;id:string;connector:LocalConnector}|null>(null);
   const workspaceVersion=useRef(0);
   const sessionVersion=useRef(0);
   const operationVersion=useRef(0);
@@ -105,20 +107,21 @@ export default function IdentityPanel({lang,onOpen,onAuthenticated,onWorkspaceCh
   async function loadWorkspaces(){const rows:Workspace[]=(await api('/v1/workspaces')).items;setWorkspaces(rows);return rows}
   async function chooseWorkspace(id:string,choices=workspaces,preferredAccount='',loadAccounts=true){
     const selected=choices.find(item=>item.id===id);const next=selected?id:'';
-    const version=++workspaceVersion.current;if(next!==workspace){setTeamOpen(false);simulatorCreation.current=null;}setSimulatorConfirmation(null);setWorkspace(next);setAccounts([]);setAccount('');setKeySecret('');clearRecoverySecrets();
+    const version=++workspaceVersion.current;if(next!==workspace){setTeamOpen(false);simulatorCreation.current=null;}setSimulatorConfirmation(null);setWorkspace(next);setAccounts([]);setTelegramTestAvailable(false);setAccount('');setKeySecret('');clearRecoverySecrets();
     const context = { workspaceId: next, workspaceName: selected?.name, role: selected?.role };
     onWorkspaceChange({ ...context, accountId: '' });
     saveWorkspaceLocation(next);
     if(id&&!selected)setNotice(t('Пространство из ссылки недоступно. Выберите доступное пространство.','The linked workspace is unavailable. Select an accessible workspace.'));
     if(loadAccounts&&next&&selected?.role!=='billing_viewer'&&(selected?.role!=='owner'||mfaVerified.current)){
-      const rows:Account[]=(await api('/v1/accounts','GET',undefined,next)).items;if(version!==workspaceVersion.current)return '';
+      const data=await api('/v1/accounts','GET',undefined,next);if(version!==workspaceVersion.current)return '';
+      const rows:Account[]=data.items;setTelegramTestAvailable(data.telegram_test_available===true);
       const chosen=rows.some(item=>item.id===preferredAccount)?preferredAccount:rows[0]?.id??'';
       setAccounts(rows);setUnknownSimulator('');setAccount(chosen);onWorkspaceChange({...context, accountId: chosen});
       saveWorkspaceLocation(next,chosen);return chosen;
     }
     return '';
   }
-  function clearIdentity(){simulatorCreation.current=null;sessionVersion.current++;workspaceVersion.current++;operationVersion.current++;busyRef.current=false;sessionId.current='';userId.current='';userLocale.current=undefined;userTimezone.current=undefined;mfaVerified.current=false;saveWorkspaceLocation();setBusy(false);setLogged(false);setCsrf('');setPassword('');setOtp('');setVerification('');setResetToken('');setQr('');setMfa(false);setMfaEnrolled(false);setMfaPending(null);setWorkspace('');setWorkspaces([]);setAccounts([]);setAccount('');setSimulatorConfirmation(null);setUnknownSimulator('');setKeySecret('');setMode('login');setLoginFactor('otp');clearRecoverySecrets();setReplacement(null);setRecoveryWindow(null);setRecoveryRemaining(null);setAuthenticationMethod('password');onSignedOut()}
+  function clearIdentity(){simulatorCreation.current=null;sessionVersion.current++;workspaceVersion.current++;operationVersion.current++;busyRef.current=false;sessionId.current='';userId.current='';userLocale.current=undefined;userTimezone.current=undefined;mfaVerified.current=false;saveWorkspaceLocation();setBusy(false);setLogged(false);setCsrf('');setPassword('');setOtp('');setVerification('');setResetToken('');setQr('');setMfa(false);setMfaEnrolled(false);setMfaPending(null);setWorkspace('');setWorkspaces([]);setAccounts([]);setTelegramTestAvailable(false);setAccount('');setSimulatorConfirmation(null);setUnknownSimulator('');setKeySecret('');setMode('login');setLoginFactor('otp');clearRecoverySecrets();setReplacement(null);setRecoveryWindow(null);setRecoveryRemaining(null);setAuthenticationMethod('password');onSignedOut()}
   useEffect(()=>{mounted.current=true;if(initialSession)void perform(async()=>{
     const me=await api('/v1/auth/me');
     if(initialSession.sessionId&&me.session_id!==initialSession.sessionId){clearIdentity();setNotice(t('Сессия изменилась. Войдите снова.','The session changed. Sign in again.'));return}
@@ -155,7 +158,7 @@ export default function IdentityPanel({lang,onOpen,onAuthenticated,onWorkspaceCh
   const canUseBilling=workspaceAccessible&&['owner','admin','billing_viewer'].includes(selectedRole??'');
   const canCreateAccounts=workspaceAccessible&&['owner','admin'].includes(selectedRole??'');
   const currentWorkspace = workspaces.find(item => item.id === workspace);
-  const localAccount = accounts.find(item => item.id === account && ['simulator', 'web_chat'].includes(item.connector_type));
+  const localAccount = accounts.find(item => item.id === account && ['simulator', 'web_chat', 'telegram_bot_api'].includes(item.connector_type));
   const simulatorActions: Record<SimulatorOperation, string> = {
     start: t('Запустить','Start'),
     stop: t('Остановить','Stop'),
@@ -165,7 +168,7 @@ export default function IdentityPanel({lang,onOpen,onAuthenticated,onWorkspaceCh
     const expected = operation === 'stop' ? 'disconnected' : 'connected';
     try {
       const result = await api(`/v1/accounts/${id}/${operation}`,'POST');
-      if (result?.account_id !== id || result.status !== expected || (connector === 'simulator' ? result.synthetic !== true : typeof result.synthetic !== 'boolean')) {
+      if (result?.account_id !== id || result.status !== expected || (connector === 'web_chat' ? typeof result.synthetic !== 'boolean' : result.synthetic !== true)) {
         throw new IdentityFailure(t('Сервер не подтвердил состояние аккаунта.','The server did not confirm the account state.'), true);
       }
     } catch (failure) {
@@ -178,7 +181,7 @@ export default function IdentityPanel({lang,onOpen,onAuthenticated,onWorkspaceCh
     setAccounts(rows => rows.map(item => item.id === id ? { ...item, status: expected } : item));
     setNotice(t('Состояние аккаунта обновлено.','Account state updated.'));
   }
-  async function createLocalAccount(connector:'simulator'|'web_chat') {
+  async function createLocalAccount(connector:LocalConnector) {
     const name=accountName.trim();
     if (!name) throw new IdentityFailure(t('Введите название аккаунта.','Enter an account name.'));
     const previous=simulatorCreation.current;
@@ -280,7 +283,8 @@ export default function IdentityPanel({lang,onOpen,onAuthenticated,onWorkspaceCh
         {workspace&&account&&canManageKeys&&<a href="#workspace-integrations"><Icon name="access"/>{t('Интеграции','Integrations')}</a>}
       </nav>
       <div className="identity-grid identity-settings-grid" id="workspace-settings" aria-label={t('Настройки пространства','Workspace settings')}><section className="identity-settings-card"><h3>{t('Рабочие пространства','Workspaces')}</h3><label>{t('Выбрать пространство','Select workspace')}<select disabled={busy} value={workspace} onChange={event=>void perform(()=>chooseWorkspace(event.target.value))}><option value="">{t('Выберите…','Select…')}</option>{workspaces.map(w=><option key={w.id} value={w.id}>{w.name} · {w.role}</option>)}</select></label><form onSubmit={event=>{event.preventDefault();void perform(async()=>{const data=await api('/v1/workspaces','POST',{name:workspaceName,region:'local'});setWorkspaceName('');const rows=await loadWorkspaces();await chooseWorkspace(data.id,rows)})}}><label>{t('Новое пространство','New workspace')}<input required maxLength={100} value={workspaceName} onChange={event=>setWorkspaceName(event.target.value)} placeholder={t('Название команды','Team name')}/></label><button className="secondary" disabled={busy||!mfa}>{t('Создать в локальном регионе','Create in local region')}</button></form></section>
-      {workspace&&workspaceAccessible&&selectedRole!=='billing_viewer'&&<section className="identity-settings-card"><h3>{t('Аккаунты каналов','Channel accounts')}</h3><label>{t('Аккаунт','Account')}<select disabled={busy} value={account} onChange={event=>{setAccount(event.target.value);setSimulatorConfirmation(null);setKeySecret('');clearRecoverySecrets();onWorkspaceChange({workspaceId:workspace,workspaceName:currentWorkspace?.name,role:selectedRole,accountId:event.target.value});saveWorkspaceLocation(workspace,event.target.value)}}><option value="">{t('Выберите…','Select…')}</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.name} · {a.status}</option>)}</select></label>{canCreateAccounts&&<form onSubmit={event=>{event.preventDefault();const button=(event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement|null;void perform(()=>createLocalAccount(button?.value==='web_chat'?'web_chat':'simulator'))}}><label>{t('Новый аккаунт','New account')}<input required maxLength={100} value={accountName} onChange={event=>setAccountName(event.target.value)} placeholder={t('Название аккаунта','Account name')}/></label><div className="simulator-actions"><button className="secondary" type="submit" value="simulator" disabled={busy}>{t('Добавить симулятор','Add simulator')}</button><button className="secondary" type="submit" value="web_chat" disabled={busy}>{t('Добавить веб-чат','Add web chat')}</button></div></form>}{canCreateAccounts&&localAccount&&['created','connected','disconnected'].includes(localAccount.status)&&<div className="simulator-controls">
+      {workspace&&workspaceAccessible&&selectedRole!=='billing_viewer'&&<section className="identity-settings-card"><h3>{t('Аккаунты каналов','Channel accounts')}</h3><label>{t('Аккаунт','Account')}<select disabled={busy} value={account} onChange={event=>{setAccount(event.target.value);setSimulatorConfirmation(null);setKeySecret('');clearRecoverySecrets();onWorkspaceChange({workspaceId:workspace,workspaceName:currentWorkspace?.name,role:selectedRole,accountId:event.target.value});saveWorkspaceLocation(workspace,event.target.value)}}><option value="">{t('Выберите…','Select…')}</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.name} · {a.status}</option>)}</select></label>{canCreateAccounts&&<form onSubmit={event=>{event.preventDefault();const button=(event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement|null;void perform(()=>createLocalAccount(button?.value==='web_chat'||button?.value==='telegram_bot_api'?button.value:'simulator'))}}><label>{t('Новый аккаунт','New account')}<input required maxLength={100} value={accountName} onChange={event=>setAccountName(event.target.value)} placeholder={t('Название аккаунта','Account name')}/></label><div className="simulator-actions"><button className="secondary" type="submit" value="simulator" disabled={busy}>{t('Добавить симулятор','Add simulator')}</button><button className="secondary" type="submit" value="web_chat" disabled={busy}>{t('Добавить веб-чат','Add web chat')}</button>{telegramTestAvailable&&<button className="secondary" type="submit" value="telegram_bot_api" disabled={busy}>{t('Добавить тестовый Telegram','Add test Telegram')}</button>}</div></form>}{canCreateAccounts&&localAccount&&['created','connected','disconnected'].includes(localAccount.status)&&<div className="simulator-controls">
+        {localAccount.connector_type==='telegram_bot_api'&&<p>{t('Telegram Bot · Тестовый канал','Telegram Bot · Test channel')}</p>}
         <p><strong>{t('Состояние','Status')}</strong> <span className="state">{localAccount.status==='connected'?t('Подключён','Connected'):localAccount.status==='created'?t('Создан','Created'):t('Остановлен','Stopped')}</span></p>
         <div className="simulator-actions">
           {localAccount.status==='connected'

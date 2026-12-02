@@ -18,6 +18,7 @@ class WireModel(BaseModel):
 class ConnectorType(StrEnum):
     SIMULATOR = "simulator"
     WEB_CHAT = "web_chat"
+    TELEGRAM_BOT_API = "telegram_bot_api"
     MAX_WEB = "max_web"
     MAX_BOT_API = "max_bot_api"
     MAX_OPEN_CLIENT = "max_open_client"
@@ -35,7 +36,7 @@ class CapabilitySupport(StrEnum):
 class Capability(WireModel):
     support: CapabilitySupport
     evidence: StrictStr
-    checked_on: Literal["2026-09-29", "2026-12-01"] = "2026-09-29"
+    checked_on: Literal["2026-09-29", "2026-12-01", "2026-12-02"] = "2026-09-29"
 
 
 class ConnectorCapabilities(WireModel):
