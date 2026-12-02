@@ -28,6 +28,14 @@ def capabilities_for(connector: ConnectorType | str) -> ConnectorCapabilities:
             support=CapabilitySupport.SUPPORTED,
             evidence="Local synthetic provider_accepted/outcome_unknown/failed/expired results; never live delivery.",
         )
+    elif connector == ConnectorType.WEB_CHAT:
+        availability = "hosted"
+        features = {feature: Capability(support=CapabilitySupport.UNSUPPORTED,
+            evidence="The hosted chat exchanges text.", checked_on="2026-12-01") for feature in FEATURES}
+        for feature in ("onboarding", "send_text", "receive_text"):
+            features[feature] = Capability(support=CapabilitySupport.SUPPORTED,
+                evidence="A published hosted chat links a visitor session to an Inbox conversation.",
+                checked_on="2026-12-01")
     elif connector == ConnectorType.MAX_BOT_API:
         availability = "prototype"
         features["onboarding"] = Capability(

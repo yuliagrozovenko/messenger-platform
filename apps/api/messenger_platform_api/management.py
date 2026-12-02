@@ -31,7 +31,7 @@ class WorkspaceCreate(Strict):
 
 class AccountCreate(Strict):
     name: str=Field(min_length=1,max_length=100)
-    connector_type: Literal["simulator","max_web","max_bot_api","whatsapp_web","whatsapp_cloud","max_open_client"]
+    connector_type: Literal["simulator","web_chat","max_web","max_bot_api","whatsapp_web","whatsapp_cloud","max_open_client"]
 
 
 class KeyCreate(Strict):
@@ -210,13 +210,15 @@ def router(authenticate):
         account=(await auth.session.execute(select(m.accounts).where(m.accounts.c.id==account_id).with_for_update())).mappings().first()
         if not account:
             raise HTTPException(404,"not_found")
-        if account["connector_type"]!="simulator":
+        if account["connector_type"] not in {"simulator", "web_chat"}:
             raise HTTPException(409,"capability_not_supported")
         if account["status"] in ("deleted","deleting","suspended"):
             raise HTTPException(409,"account_state_conflict")
         key, member = await revalidate_management_access(auth, request, "accounts:connect", account_id)
         from .inbox_realtime import append_refresh, prepare_stream
-        realtime = await prepare_stream(auth.session, auth.tenant_id, account_id, synthetic=True)
+        from .web_chat import web_chat_synthetic
+        synthetic = account["connector_type"] == "simulator" or web_chat_synthetic(request.app.state.settings)
+        realtime = await prepare_stream(auth.session, auth.tenant_id, account_id, synthetic=synthetic)
         subscription, period, now = await lock_subscription(auth.session, auth.tenant_id)
         now = await management_deadlines(auth, request, key, member)
         if operation not in {"stop", "deallocate"}:
@@ -234,7 +236,7 @@ def router(authenticate):
         if operation not in {"stop", "deallocate"}:
             require_subscription(subscription, period, now)
         await auth.session.commit()
-        return {"account_id":str(account_id),"status":status,"generation":generation,"synthetic":True}
+        return {"account_id":str(account_id),"status":status,"generation":generation,"synthetic":synthetic}
 
     @routes.get("/api-keys")
     async def list_keys(auth=Depends(authenticate)):

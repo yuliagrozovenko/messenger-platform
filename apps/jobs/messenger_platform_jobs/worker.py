@@ -375,7 +375,7 @@ class Worker:
             if message["expires_at"] <= now:
                 await self._finish_locked(session, message, "expired", error_code="message_expired")
                 return {"completed": True}
-            if message["not_before"] > now or account["status"] != "connected":
+            if message["not_before"] > now or (account["connector_type"] == "simulator" and account["status"] != "connected"):
                 return None
             if not await authorized(session,message,now,lock=True):
                 await self._finish_locked(session, message, "failed", error_code="authorization_revoked")
@@ -397,6 +397,16 @@ class Worker:
             billing_error = billing_error or await billing_dispatch_error(session, subscription, period, account["id"], now)
             if billing_error:
                 await self._finish_locked(session, message, "failed", error_code=billing_error)
+                return {"completed": True}
+            if account["connector_type"] == "web_chat":
+                from messenger_platform_api.web_chat import web_chat_target_available
+                available = await web_chat_target_available(session, account, message["destination_kind"], message["destination_id"])
+                if available:
+                    # The committed message is the delivery surface. No external
+                    # side effect or second dispatch transaction is required.
+                    await self._finish_locked(session, message, "provider_accepted", provider_message_id=f"web:{message['id']}")
+                else:
+                    await self._finish_locked(session, message, "failed", error_code="web_chat_visitor_unavailable")
                 return {"completed": True}
             if account["connector_type"] != "simulator":
                 await self._finish_locked(session, message, "failed", error_code="capability_not_supported")

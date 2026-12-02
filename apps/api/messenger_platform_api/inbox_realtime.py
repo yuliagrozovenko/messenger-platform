@@ -381,9 +381,12 @@ async def append_workspace_policy(session, tenant_id):
         .returning(rt.budgets.c.policy_sequence))
 
 
-async def _account_synthetic(session, account):
+async def _account_synthetic(session, account, settings):
     if account["connector_type"] == "simulator":
         return True
+    if account["connector_type"] == "web_chat":
+        from .web_chat import web_chat_synthetic
+        return web_chat_synthetic(settings)
     from .main import synthetic_max_accounts
     return account["id"] in await synthetic_max_accounts(session, [account])
 
@@ -484,7 +487,8 @@ async def short_scope(request, actor, *, write=False, conversation_id=None, memb
         member = next((row for row in members if row["id"] == actor.membership_id), None)
         _member_gate(actor, member, actor.account_id, user)
         now = await session.scalar(select(func.clock_timestamp()))
-        ctx = ReadContext(session, actor, account, member, now, await _account_synthetic(session, account), conversation)
+        ctx = ReadContext(session, actor, account, member, now,
+            await _account_synthetic(session, account, request.app.state.settings), conversation)
         try:
             yield ctx
         except BaseException:
@@ -765,6 +769,9 @@ async def _reply_policy(session, tenant_id, account, conversation):
     ready = account["status"] == "connected"
     if account["connector_type"] == "simulator":
         ready = ready and conversation["destination_kind"] == "chat"
+    elif account["connector_type"] == "web_chat":
+        from .web_chat import web_chat_target_available
+        ready = await web_chat_target_available(session, account, conversation["destination_kind"], conversation["destination_id"])
     elif account["connector_type"] == "max_bot_api":
         from .max_connections import connection_ready
         from messenger_connector_max.text_transport import ChatDestination, UserDestination

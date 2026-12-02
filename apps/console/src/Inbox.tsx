@@ -17,6 +17,7 @@ import InboxTransfer, { parseTransfer, type TransferSummary } from './InboxTrans
 import { InboxTeamAssignment, InboxTeamsPanel, parseTeamAssignment, teamLabel, useRoutingTeams, type TeamAssignment } from './InboxTeams';
 import InboxAutoRouting from './InboxAutoRouting';
 import InboxAutoReply from './InboxAutoReply';
+import InboxWebChat from './InboxWebChat';
 import InboxCalendar from './InboxCalendar';
 import InboxRoutingRules, { parseRoutingRuleHit, RoutingRuleEvent, type RoutingRuleHit } from './InboxRoutingRules';
 import { FirstReplyBadge, firstReplyRefreshDelay, parseFirstReply, type FirstReply } from './InboxFirstReply';
@@ -150,6 +151,9 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
   const [routingRulesOpen, setRoutingRulesOpen] = useState(false);
   const [autoReplyAvailable, setAutoReplyAvailable] = useState(false);
   const [autoReplyOpen, setAutoReplyOpen] = useState(false);
+  const [webChatOpen, setWebChatOpen] = useState(false);
+  const canPublishWebChat = accounts.some(item => item.id === account && item.connector_type === 'web_chat')
+    && ['owner', 'admin', 'supervisor'].includes(role ?? '');
   const [teamId, setTeamId] = useState('');
   const [teamsAvailable, setTeamsAvailable] = useState(false);
   const [teamsOpen, setTeamsOpen] = useState(false);
@@ -591,6 +595,8 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
         onClick={() => setRoutingRulesOpen(value => !value)}>{t('Правила маршрутизации', 'Routing rules')}</button>}
       {autoReplyAvailable && <button className="secondary" type="button" aria-expanded={autoReplyOpen}
         onClick={() => setAutoReplyOpen(value => !value)}>{t('Автоответ', 'Automatic reply')}</button>}
+      {canPublishWebChat && <button className="secondary" type="button" aria-expanded={webChatOpen}
+        onClick={() => setWebChatOpen(value => !value)}>{t('Публикация веб-чата', 'Web chat publication')}</button>}
       <button className="secondary" type="button" aria-expanded={calendarOpen}
         onClick={() => setCalendarOpen(value => !value)}>{t('Рабочий календарь', 'Working calendar')}</button>
     </div>}
@@ -600,6 +606,8 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
     {routingRulesAvailable && routingRulesOpen && !blocked && <InboxRoutingRules lang={lang} account={account}
       request={accountRequest} teams={teams.directory?.items ?? []} />}
     {autoReplyAvailable && autoReplyOpen && !blocked && <InboxAutoReply lang={lang} account={account} request={accountRequest} />}
+    {canPublishWebChat && webChatOpen && !blocked && <InboxWebChat lang={lang} workspace={workspace}
+      account={account} request={accountRequest} />}
     {teamsAvailable && calendarOpen && !blocked && <InboxCalendar lang={lang} account={account}
       request={accountRequest} firstReplyAvailable={firstReplyAvailable}
       escalationTeams={escalationAvailable ? teams.directory?.items ?? [] : undefined} />}

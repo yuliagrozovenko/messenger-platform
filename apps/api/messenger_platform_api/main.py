@@ -393,8 +393,10 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
         auth.require("accounts:read")
         rows = (await auth.session.execute(select(m.accounts).where(m.accounts.c.id.in_(auth.account_ids)))).mappings().all()
         synthetic_max = await synthetic_max_accounts(auth.session, rows)
+        from .web_chat import web_chat_synthetic
         return {"items": [{"id": str(r["id"]), "name": r["name"], "connector_type": r["connector_type"],
-                           "status": r["status"], "synthetic": r["connector_type"] == "simulator" or r["id"] in synthetic_max} for r in rows]}
+                           "status": r["status"], "synthetic": r["connector_type"] == "simulator" or r["id"] in synthetic_max
+                           or (r["connector_type"] == "web_chat" and web_chat_synthetic(settings))} for r in rows]}
 
     @app.get("/v1/accounts/{account_id}/capabilities")
     async def capabilities(account_id: UUID, auth: Auth = Depends(authenticate)):
@@ -406,6 +408,9 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
             from messenger_contracts.capabilities import capabilities_for
             from messenger_contracts.models import ConnectorType
             result = {"account_id":str(account_id),**capabilities_for(ConnectorType(account["connector_type"])).model_dump(mode="json")}
+            if account["connector_type"] == "web_chat":
+                from .web_chat import web_chat_synthetic
+                result["synthetic"] = web_chat_synthetic(settings)
             if account_id in await synthetic_max_accounts(auth.session, [account]):
                 result.update(synthetic=True, test_only=True)
             return result
@@ -452,9 +457,15 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
         if expires_at <= now or expires_at > now + timedelta(seconds=settings.max_ttl_seconds) or not_before >= expires_at:
             raise HTTPException(422, "invalid_message_lifetime")
         destination_kind, destination_id = destination_parts(body.destination)
+        synthetic = True
+        if account["connector_type"] == "web_chat":
+            from .web_chat import web_chat_synthetic, web_chat_target_available
+            if not await web_chat_target_available(auth.session, account, destination_kind, destination_id):
+                raise HTTPException(409, "web_chat_visitor_unavailable")
+            synthetic = web_chat_synthetic(settings)
         conversation = await ensure_conversation(auth.session, tenant_id=auth.tenant_id,
             account_id=body.account_id, destination_kind=destination_kind,
-            destination_id=destination_id, synthetic=True)
+            destination_id=destination_id, synthetic=synthetic)
         if conversation_id is not None and conversation["id"] != conversation_id:
             raise HTTPException(404, "not_found")
         connection = None
@@ -474,7 +485,7 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
             connection = await connection_ready(auth.session, account, allow_synthetic=True)
             if connection is None:
                 raise HTTPException(409, "account_not_ready")
-        else:
+        elif account["connector_type"] != "web_chat":
             raise HTTPException(409, "capability_not_supported")
         key, membership = await revalidate_send_access(auth, request, body.account_id, update_key=True)
         policy_error = send_policy_error(conversation,
@@ -485,7 +496,7 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
         if policy_error:
             raise HTTPException(409, policy_error)
         from .inbox_realtime import append_refresh, prepare_stream
-        realtime = await prepare_stream(auth.session, auth.tenant_id, body.account_id, synthetic=True)
+        realtime = await prepare_stream(auth.session, auth.tenant_id, body.account_id, synthetic=synthetic)
         subscription, period, _ = await lock_subscription(auth.session, auth.tenant_id)
         # Subscription/period locks can wait after IAM; recheck the original
         # cookie/key deadline before a new entitlement or quota reservation.
@@ -516,7 +527,7 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
             operation_id=operation_id, idempotency_key=idempotency_key, request_hash=request_hash,
             request_hash_version=2, idempotency_expires_at=now + timedelta(days=7),
             chat_id=destination_id if destination_kind == "chat" else None,
-            destination_kind=destination_kind, destination_id=destination_id, synthetic=True,
+            destination_kind=destination_kind, destination_id=destination_id, synthetic=synthetic,
             text=body.content.text, client_reference=body.client_reference, status="queued",
             expires_at=expires_at, not_before=not_before)
         row = await enqueue_outbound(auth.session, conversation, values, period["id"],
@@ -658,6 +669,7 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
     from .inbox_escalations import router as inbox_escalations_router
     from .inbox_rules import router as inbox_rules_router
     from .inbox_auto_reply import router as inbox_auto_reply_router
+    from .web_chat import router as web_chat_router
     from .inbox_priorities import router as inbox_priorities_router
     from .inbox_snoozes import router as inbox_snoozes_router
     app.include_router(inbox_notes_router(authenticate))
@@ -677,6 +689,7 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
     app.include_router(inbox_escalations_router(authenticate))
     app.include_router(inbox_rules_router(authenticate))
     app.include_router(inbox_auto_reply_router(authenticate))
+    app.include_router(web_chat_router(authenticate))
     app.include_router(inbox_priorities_router(authenticate))
     app.include_router(inbox_snoozes_router(authenticate))
     from .inbox_realtime import router as inbox_realtime_router

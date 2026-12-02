@@ -59,7 +59,7 @@ export default function IdentityPanel({lang,onOpen,onAuthenticated,onWorkspaceCh
   const [unknownSimulator,setUnknownSimulator]=useState('');
   const [keyLabel,setKeyLabel]=useState('Integration');const [keySecret,setKeySecret]=useState('');
   const [keyRevision,setKeyRevision]=useState(0);
-  const simulatorCreation=useRef<{name:string;id:string}|null>(null);
+  const simulatorCreation=useRef<{name:string;id:string;connector:'simulator'|'web_chat'}|null>(null);
   const workspaceVersion=useRef(0);
   const sessionVersion=useRef(0);
   const operationVersion=useRef(0);
@@ -151,18 +151,18 @@ export default function IdentityPanel({lang,onOpen,onAuthenticated,onWorkspaceCh
   const canUseBilling=workspaceAccessible&&['owner','admin','billing_viewer'].includes(selectedRole??'');
   const canCreateAccounts=workspaceAccessible&&['owner','admin'].includes(selectedRole??'');
   const currentWorkspace = workspaces.find(item => item.id === workspace);
-  const simulator = accounts.find(item => item.id === account && item.connector_type === 'simulator');
+  const localAccount = accounts.find(item => item.id === account && ['simulator', 'web_chat'].includes(item.connector_type));
   const simulatorActions: Record<SimulatorOperation, string> = {
     start: t('Запустить','Start'),
     stop: t('Остановить','Stop'),
     restart: t('Перезапустить','Restart'),
   };
-  async function changeSimulator(id: string, operation: SimulatorOperation) {
+  async function changeLocalAccount(id: string, operation: SimulatorOperation, connector = localAccount?.connector_type ?? 'simulator') {
     const expected = operation === 'stop' ? 'disconnected' : 'connected';
     try {
       const result = await api(`/v1/accounts/${id}/${operation}`,'POST');
-      if (result?.account_id !== id || result.status !== expected || result.synthetic !== true) {
-        throw new IdentityFailure(t('Сервер не подтвердил состояние симулятора.','The server did not confirm the simulator state.'), true);
+      if (result?.account_id !== id || result.status !== expected || (connector === 'simulator' ? result.synthetic !== true : typeof result.synthetic !== 'boolean')) {
+        throw new IdentityFailure(t('Сервер не подтвердил состояние аккаунта.','The server did not confirm the account state.'), true);
       }
     } catch (failure) {
       if (failure instanceof IdentityFailure && failure.uncertain) {
@@ -172,24 +172,24 @@ export default function IdentityPanel({lang,onOpen,onAuthenticated,onWorkspaceCh
       throw failure;
     }
     setAccounts(rows => rows.map(item => item.id === id ? { ...item, status: expected } : item));
-    setNotice(t('Состояние симулятора обновлено.','Simulator state updated.'));
+    setNotice(t('Состояние аккаунта обновлено.','Account state updated.'));
   }
-  async function createSimulator() {
+  async function createLocalAccount(connector:'simulator'|'web_chat') {
     const name=accountName.trim();
     if (!name) throw new IdentityFailure(t('Введите название аккаунта.','Enter an account name.'));
     const previous=simulatorCreation.current;
-    const operation=previous?.name===name?previous:{name,id:crypto.randomUUID()};
+    const operation=previous?.name===name&&previous.connector===connector?previous:{name,connector,id:crypto.randomUUID()};
     simulatorCreation.current=operation;
-    const created = await api('/v1/accounts','POST',{name,connector_type:'simulator'},workspace,csrf,
+    const created = await api('/v1/accounts','POST',{name,connector_type:connector},workspace,csrf,
       {'Idempotency-Key':operation.id});
-    if (typeof created?.id !== 'string' || created.connector_type !== 'simulator') {
-      throw new IdentityFailure(t('Сервер не подтвердил создание симулятора.','The server did not confirm simulator creation.'),true);
+    if (typeof created?.id !== 'string' || created.connector_type !== connector) {
+      throw new IdentityFailure(t('Сервер не подтвердил создание аккаунта.','The server did not confirm account creation.'),true);
     }
     simulatorCreation.current=null;
     setAccountName('');
     await chooseWorkspace(workspace,workspaces,created.id);
     // Create and start are separate operations. The account stays visible if startup fails.
-    await changeSimulator(created.id,'start');
+    await changeLocalAccount(created.id,'start',connector);
   }
   async function enrollMfa(){const scope=captureScope();const data=await api('/v1/auth/mfa/enroll','POST');const image=await QRCode.toDataURL(data.provisioning_uri,{width:220,margin:2});assertScope(scope);setMfaPending(new Date(Date.now()+(data.expires_in??300)*1000).toISOString());setQr(image)}
   async function createIntegrationKey(){
@@ -276,21 +276,21 @@ export default function IdentityPanel({lang,onOpen,onAuthenticated,onWorkspaceCh
         {workspace&&account&&canManageKeys&&<a href="#workspace-integrations"><Icon name="access"/>{t('Интеграции','Integrations')}</a>}
       </nav>
       <div className="identity-grid identity-settings-grid" id="workspace-settings" aria-label={t('Настройки пространства','Workspace settings')}><section className="identity-settings-card"><h3>{t('Рабочие пространства','Workspaces')}</h3><label>{t('Выбрать пространство','Select workspace')}<select disabled={busy} value={workspace} onChange={event=>void perform(()=>chooseWorkspace(event.target.value))}><option value="">{t('Выберите…','Select…')}</option>{workspaces.map(w=><option key={w.id} value={w.id}>{w.name} · {w.role}</option>)}</select></label><form onSubmit={event=>{event.preventDefault();void perform(async()=>{const data=await api('/v1/workspaces','POST',{name:workspaceName,region:'local'});setWorkspaceName('');const rows=await loadWorkspaces();await chooseWorkspace(data.id,rows)})}}><label>{t('Новое пространство','New workspace')}<input required maxLength={100} value={workspaceName} onChange={event=>setWorkspaceName(event.target.value)} placeholder={t('Название команды','Team name')}/></label><button className="secondary" disabled={busy||!mfa}>{t('Создать в локальном регионе','Create in local region')}</button></form></section>
-      {workspace&&workspaceAccessible&&selectedRole!=='billing_viewer'&&<section className="identity-settings-card"><h3>{t('Тестовые аккаунты','Test accounts')}</h3><label>{t('Аккаунт','Account')}<select disabled={busy} value={account} onChange={event=>{setAccount(event.target.value);setSimulatorConfirmation(null);setKeySecret('');clearRecoverySecrets();onWorkspaceChange({workspaceId:workspace,workspaceName:currentWorkspace?.name,role:selectedRole,accountId:event.target.value});saveWorkspaceLocation(workspace,event.target.value)}}><option value="">{t('Выберите…','Select…')}</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.name} · {a.status}</option>)}</select></label>{canCreateAccounts&&<form onSubmit={event=>{event.preventDefault();void perform(createSimulator)}}><label>{t('Новый симулятор','New simulator')}<input required maxLength={100} value={accountName} onChange={event=>setAccountName(event.target.value)} placeholder={t('Название аккаунта','Account name')}/></label><button className="secondary" disabled={busy}>{t('Добавить симулятор','Add simulator')}</button></form>}{canCreateAccounts&&simulator&&['created','connected','disconnected'].includes(simulator.status)&&<div className="simulator-controls">
-        <p><strong>{t('Состояние','Status')}</strong> <span className="state">{simulator.status==='connected'?t('Подключён','Connected'):simulator.status==='created'?t('Создан','Created'):t('Остановлен','Stopped')}</span></p>
+      {workspace&&workspaceAccessible&&selectedRole!=='billing_viewer'&&<section className="identity-settings-card"><h3>{t('Аккаунты каналов','Channel accounts')}</h3><label>{t('Аккаунт','Account')}<select disabled={busy} value={account} onChange={event=>{setAccount(event.target.value);setSimulatorConfirmation(null);setKeySecret('');clearRecoverySecrets();onWorkspaceChange({workspaceId:workspace,workspaceName:currentWorkspace?.name,role:selectedRole,accountId:event.target.value});saveWorkspaceLocation(workspace,event.target.value)}}><option value="">{t('Выберите…','Select…')}</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.name} · {a.status}</option>)}</select></label>{canCreateAccounts&&<form onSubmit={event=>{event.preventDefault();const button=(event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement|null;void perform(()=>createLocalAccount(button?.value==='web_chat'?'web_chat':'simulator'))}}><label>{t('Новый аккаунт','New account')}<input required maxLength={100} value={accountName} onChange={event=>setAccountName(event.target.value)} placeholder={t('Название аккаунта','Account name')}/></label><div className="simulator-actions"><button className="secondary" type="submit" value="simulator" disabled={busy}>{t('Добавить симулятор','Add simulator')}</button><button className="secondary" type="submit" value="web_chat" disabled={busy}>{t('Добавить веб-чат','Add web chat')}</button></div></form>}{canCreateAccounts&&localAccount&&['created','connected','disconnected'].includes(localAccount.status)&&<div className="simulator-controls">
+        <p><strong>{t('Состояние','Status')}</strong> <span className="state">{localAccount.status==='connected'?t('Подключён','Connected'):localAccount.status==='created'?t('Создан','Created'):t('Остановлен','Stopped')}</span></p>
         <div className="simulator-actions">
-          {simulator.status==='connected'
-            ? <><button className="secondary" type="button" disabled={busy||unknownSimulator===simulator.id} onClick={()=>setSimulatorConfirmation('stop')}>{simulatorActions.stop}</button>
-              <button className="secondary" type="button" disabled={busy||unknownSimulator===simulator.id} onClick={()=>setSimulatorConfirmation('restart')}>{simulatorActions.restart}</button></>
-            : <button className="secondary" type="button" disabled={busy||unknownSimulator===simulator.id}
-                onClick={()=>void perform(()=>changeSimulator(simulator.id,'start'))}>{simulatorActions.start}</button>}
+          {localAccount.status==='connected'
+            ? <><button className="secondary" type="button" disabled={busy||unknownSimulator===localAccount.id} onClick={()=>setSimulatorConfirmation('stop')}>{simulatorActions.stop}</button>
+              <button className="secondary" type="button" disabled={busy||unknownSimulator===localAccount.id} onClick={()=>setSimulatorConfirmation('restart')}>{simulatorActions.restart}</button></>
+            : <button className="secondary" type="button" disabled={busy||unknownSimulator===localAccount.id}
+                onClick={()=>void perform(()=>changeLocalAccount(localAccount.id,'start'))}>{simulatorActions.start}</button>}
           <button className="quiet" type="button" disabled={busy} onClick={()=>void perform(()=>chooseWorkspace(workspace,workspaces,account))}>{t('Обновить аккаунты','Refresh accounts')}</button>
         </div>
         {simulatorConfirmation&&<div className="simulator-confirmation" role="group" aria-label={t('Подтверждение действия','Confirm action')}>
-          <p>{simulatorActions[simulatorConfirmation]} «{simulator.name}»?</p>
+          <p>{simulatorActions[simulatorConfirmation]} «{localAccount.name}»?</p>
           <div className="simulator-actions">
             <button className="primary" type="button" disabled={busy} onClick={()=>{
-              setSimulatorConfirmation(null);void perform(()=>changeSimulator(simulator.id,simulatorConfirmation));
+              setSimulatorConfirmation(null);void perform(()=>changeLocalAccount(localAccount.id,simulatorConfirmation));
             }}>{t('Подтвердить действие','Confirm action')}</button>
             <button className="secondary" type="button" onClick={()=>setSimulatorConfirmation(null)}>{t('Отмена','Cancel')}</button>
           </div>

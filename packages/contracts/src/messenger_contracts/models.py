@@ -17,6 +17,7 @@ class WireModel(BaseModel):
 
 class ConnectorType(StrEnum):
     SIMULATOR = "simulator"
+    WEB_CHAT = "web_chat"
     MAX_WEB = "max_web"
     MAX_BOT_API = "max_bot_api"
     MAX_OPEN_CLIENT = "max_open_client"
@@ -34,14 +35,14 @@ class CapabilitySupport(StrEnum):
 class Capability(WireModel):
     support: CapabilitySupport
     evidence: StrictStr
-    checked_on: Literal["2026-09-29"] = "2026-09-29"
+    checked_on: Literal["2026-09-29", "2026-12-01"] = "2026-09-29"
 
 
 class ConnectorCapabilities(WireModel):
     schema_version: Literal["v1"] = "v1"
     connector_type: ConnectorType
     connector_version: Literal["0.1.0"] = "0.1.0"
-    availability: Literal["simulator_only", "prototype", "disabled", "requires_access"]
+    availability: Literal["simulator_only", "hosted", "prototype", "disabled", "requires_access"]
     synthetic: StrictBool
     features: dict[str, Capability]
 

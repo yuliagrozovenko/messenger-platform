@@ -124,21 +124,22 @@ async def authenticate_connector(session, token, settings, *, lock=False):
     return ConnectorGrant(credential_id, tenant_id, row["account_id"], row["generation"], row["connector_type"], row["grant_proof"])
 
 
-async def publish_event(session, grant, message, *, event_type, occurred_at, payload):
-    sequence = (await session.execute(update(m.accounts).where(m.accounts.c.id == grant.account_id)
+async def publish_event(session, message, *, generation, event_type, occurred_at, payload):
+    tenant_id, account_id = message["tenant_id"], message["account_id"]
+    sequence = (await session.execute(update(m.accounts).where(m.accounts.c.id == account_id)
         .values(next_sequence=m.accounts.c.next_sequence + 1).returning(m.accounts.c.next_sequence))).scalar_one()
     event_id = uuid4()
-    body = {"schema_version": "v1", "event_id": str(event_id), "workspace_id": str(grant.tenant_id),
-        "account_id": str(grant.account_id), "connection_generation": grant.generation,
+    body = {"schema_version": "v1", "event_id": str(event_id), "workspace_id": str(tenant_id),
+        "account_id": str(account_id), "connection_generation": generation,
         "event_type": event_type, "account_sequence": sequence, "occurred_at": occurred_at.isoformat(),
-        "received_at": utcnow().isoformat(), "synthetic": grant.connector_type == "simulator", "payload": payload}
-    await session.execute(insert(m.events).values(id=event_id, tenant_id=grant.tenant_id, account_id=grant.account_id,
+        "received_at": utcnow().isoformat(), "synthetic": message["synthetic"], "payload": payload}
+    await session.execute(insert(m.events).values(id=event_id, tenant_id=tenant_id, account_id=account_id,
         message_id=message["id"], sequence=sequence, event_type=event_type, body=body))
     endpoints = (await session.execute(select(m.webhook_endpoints.c.id).where(
-        m.webhook_endpoints.c.account_id == grant.account_id, eligible_endpoints()))).scalars()
+        m.webhook_endpoints.c.account_id == account_id, eligible_endpoints()))).scalars()
     for endpoint_id in endpoints:
-        await session.execute(insert(m.deliveries).values(id=uuid4(), tenant_id=grant.tenant_id,
-            account_id=grant.account_id, endpoint_id=endpoint_id, event_id=event_id, state="pending"))
+        await session.execute(insert(m.deliveries).values(id=uuid4(), tenant_id=tenant_id,
+            account_id=account_id, endpoint_id=endpoint_id, event_id=event_id, state="pending"))
 
 
 async def apply_incoming(session, grant, event, receipt_id, account, settings):
@@ -169,7 +170,7 @@ async def apply_incoming(session, grant, event, receipt_id, account, settings):
         if conversation["last_inbound_live_sequence"] == 0:
             from .inbox_auto_reply import queue_first_auto_reply
             await queue_first_auto_reply(session, account, message, settings)
-        await publish_event(session, grant, message, event_type="message.received", occurred_at=event.occurred_at,
+        await publish_event(session, message, generation=grant.generation, event_type="message.received", occurred_at=event.occurred_at,
             payload={"message_id": str(message_id), "provider_message_id": event.provider_message_id,
                      "destination": {"chat_id": event.provider_chat_id}, "content": {"type": "text", "text": event.text},
                      "direction": "inbound", "source": "live", "receipt_id": str(receipt_id)})
@@ -232,7 +233,7 @@ async def apply_status(session, grant, event, receipt_id, settings):
     await session.execute(update(m.attempts).where(m.attempts.c.message_id == message["id"]).values(status=event.status, finished_at=utcnow()))
     from .billing_usage import settle_send
     await settle_send(session, grant.tenant_id, message["id"], committed=event.status != "failed")
-    await publish_event(session, grant, message, event_type="message.status_changed", occurred_at=event.occurred_at,
+    await publish_event(session, message, generation=grant.generation, event_type="message.status_changed", occurred_at=event.occurred_at,
         payload={"message_id": str(message["id"]), "status": event.status,
                  "provider_message_id": event.provider_message_id, "evidence_receipt_id": str(receipt_id), "source": "live"})
     await append_refresh(session, realtime, ("list", "thread", "attention"))

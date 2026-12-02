@@ -26,6 +26,8 @@ RULE_SETS = f"{SCHEMA}.routing_rule_sets"
 RULE_HITS = f"{SCHEMA}.conversation_routing_rules"
 AUTO_REPLY_POLICIES = f"{SCHEMA}.auto_reply_policies"
 AUTO_REPLY_SENDS = f"{SCHEMA}.auto_reply_sends"
+WEB_CHAT_SITES = f"{SCHEMA}.web_chat_sites"
+WEB_CHAT_SESSIONS = f"{SCHEMA}.web_chat_sessions"
 
 
 async def install(url: str, runtime_role: str) -> None:
@@ -709,5 +711,55 @@ async def install(url: str, runtime_role: str) -> None:
                 await connection.exec_driver_sql(f"CREATE POLICY auto_reply_policy_update ON {AUTO_REPLY_POLICIES} "
                                                 f"FOR UPDATE USING ({scoped}) WITH CHECK ({scoped})")
                 await connection.exec_driver_sql(f'GRANT UPDATE ON {AUTO_REPLY_POLICIES} TO "{runtime_role}"')
+            web_chat_exists = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{WEB_CHAT_SITES}') IS NOT NULL")).scalar_one()
+            if not web_chat_exists:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {WEB_CHAT_SITES} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        publication_id uuid,
+                        generation integer NOT NULL CHECK (generation > 0),
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        inbound_window timestamptz,
+                        inbound_count integer NOT NULL DEFAULT 0 CHECK (inbound_count BETWEEN 0 AND 300),
+                        PRIMARY KEY (tenant_id, account_id),
+                        FOREIGN KEY (tenant_id, account_id)
+                            REFERENCES public.messenger_accounts (tenant_id, id) ON DELETE CASCADE
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {WEB_CHAT_SESSIONS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        id uuid NOT NULL,
+                        publication_id uuid NOT NULL,
+                        verifier text NOT NULL CHECK (char_length(verifier)=64),
+                        created_at timestamptz NOT NULL,
+                        expires_at timestamptz NOT NULL CHECK (expires_at>created_at),
+                        inbound_window timestamptz,
+                        inbound_count integer NOT NULL DEFAULT 0 CHECK (inbound_count BETWEEN 0 AND 30),
+                        PRIMARY KEY (tenant_id, account_id, id),
+                        FOREIGN KEY (tenant_id, account_id)
+                            REFERENCES {WEB_CHAT_SITES} (tenant_id, account_id) ON DELETE CASCADE
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE INDEX ix_web_chat_session_window ON {WEB_CHAT_SESSIONS} (tenant_id, account_id, created_at)
+                """)
+                tenant = "tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+                scope = f"""{tenant}
+                    AND account_id=NULLIF(current_setting('app.web_chat_account', true), '')::uuid"""
+                for resource in (WEB_CHAT_SITES, WEB_CHAT_SESSIONS):
+                    await connection.exec_driver_sql(f"ALTER TABLE {resource} ENABLE ROW LEVEL SECURITY")
+                    await connection.exec_driver_sql(f"ALTER TABLE {resource} FORCE ROW LEVEL SECURITY")
+                    await connection.exec_driver_sql(f"CREATE POLICY web_chat_read ON {resource} FOR SELECT USING ({tenant})")
+                    await connection.exec_driver_sql(f"CREATE POLICY web_chat_insert ON {resource} FOR INSERT WITH CHECK ({scope})")
+                    await connection.exec_driver_sql(f"CREATE POLICY web_chat_update ON {resource} FOR UPDATE "
+                                                f"USING ({scope}) WITH CHECK ({scope})")
+                    await connection.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON {resource} TO "{runtime_role}"')
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY web_chat_delete ON {WEB_CHAT_SESSIONS} FOR DELETE USING ({scope})")
+                await connection.exec_driver_sql(f'GRANT DELETE ON {WEB_CHAT_SESSIONS} TO "{runtime_role}"')
     finally:
         await engine.dispose()

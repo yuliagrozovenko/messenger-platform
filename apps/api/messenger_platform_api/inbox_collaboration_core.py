@@ -149,6 +149,9 @@ async def mutation_context(auth, request, account_id, *, conversation_id=None,
         synthetic = conversation["synthetic"]
     elif account["connector_type"] == "simulator":
         synthetic = True
+    elif account["connector_type"] == "web_chat":
+        from .web_chat import web_chat_synthetic
+        synthetic = web_chat_synthetic(request.app.state.settings)
     else:
         from .main import synthetic_max_accounts
         synthetic = account_id in await synthetic_max_accounts(auth.session, [account])

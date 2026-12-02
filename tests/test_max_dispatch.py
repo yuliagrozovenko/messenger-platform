@@ -136,11 +136,14 @@ def test_only_exact_mock_adapter_and_test_environment_can_dispatch():
             require_synthetic_adapter(candidate, config)
 
 
-def test_simulator_claim_and_recovery_statements_filter_connector():
-    for statement in (sql.CLAIM_ACCOUNT, sql.RECOVER_ACCOUNT):
-        compiled = statement.compile()
-        assert "messenger_accounts.connector_type =" in str(compiled)
-        assert "simulator" in compiled.params.values()
+def test_local_claim_and_simulator_recovery_statements_filter_connector():
+    claim = sql.CLAIM_ACCOUNT.compile()
+    assert "messenger_accounts.connector_type IN" in str(claim)
+    assert set(claim.params["connector_type_1"]) == {"simulator", "web_chat"}
+
+    recovery = sql.RECOVER_ACCOUNT.compile()
+    assert "messenger_accounts.connector_type =" in str(recovery)
+    assert recovery.params["connector_type_1"] == "simulator"
 
 
 def test_result_evidence_never_copies_arbitrary_exception_or_request_fields():
