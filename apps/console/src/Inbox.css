@@ -137,6 +137,17 @@
 .inbox-rule-order [aria-pressed='true'] { background: #eee9fb; border-color: #bfb0ec; }
 .inbox-rules .inbox-rule-editor { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin-bottom: 14px; }
 .inbox-rule-editor > .inbox-private-actions { grid-column: 1 / -1; }
+.inbox-help-grid { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 3fr); gap: 20px; }
+.inbox-help-directory > button { width: auto; }
+.inbox-help-directory ul { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; }
+.inbox-help-directory li button { text-align: left; width: 100%; padding: 9px 11px; }
+.inbox-help-directory li button[aria-pressed='true'] { background: #e8f4ef; border-color: #9dc6b8; color: #173c32; }
+.inbox-help-directory li strong, .inbox-help-directory li small { display: block; overflow-wrap: anywhere; }
+.inbox-help-directory li small { margin-top: 5px; }
+.inbox-help-editor { min-width: 0; }
+.inbox-help-editor textarea { width: 100%; resize: vertical; }
+.inbox-help-editor > a { display: inline-block; margin-top: 12px; }
+@media (max-width: 680px) { .inbox-help-grid { grid-template-columns: minmax(0, 1fr); } }
 .inbox-rule-editor label { align-self: end; margin: 0; }
 .inbox-rule-editor .inbox-check { align-self: center; }
 .inbox-rule-preview { border-inline-start: 1px solid #e7edf1; padding-inline-start: 20px; }

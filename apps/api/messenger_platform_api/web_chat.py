@@ -86,7 +86,7 @@ async def _settings(session, tenant_id, account_id):
     """), {"tenant": tenant_id, "account": account_id})).mappings().first()
 
 
-async def _active_site(session, workspace, account, publication, *, write=False):
+async def active_web_chat_site(session, workspace, account, publication, *, write=False):
     query = _account_query(workspace, account)
     query = query.with_for_update(key_share=True) if write else query.with_for_update(read=True)
     row = (await session.execute(query)).mappings().first()
@@ -206,7 +206,7 @@ def router(authenticate):
     @routes.get(base + "/messages", response_model=VisitorThread)
     async def guest_messages(workspace: UUID, account: UUID, publication: UUID, request: Request):
         async with tenant_session(request.app.state.engine, workspace) as session:
-            row = await _active_site(session, workspace, account, publication)
+            row = await active_web_chat_site(session, workspace, account, publication)
             params = {"tenant": workspace, "account": account, "publication": publication}
             visitor = await _visitor(session, request, params)
             if visitor is None:
@@ -220,7 +220,7 @@ def router(authenticate):
     async def guest_session(workspace: UUID, account: UUID, publication: UUID, request: Request, response: Response):
         require_origin(request)
         async with tenant_session(request.app.state.engine, workspace) as session:
-            await _active_site(session, workspace, account, publication, write=True)
+            await active_web_chat_site(session, workspace, account, publication, write=True)
             params = {"tenant": workspace, "account": account, "publication": publication}
             if await _visitor(session, request, params) is not None:
                 return
@@ -250,7 +250,7 @@ def router(authenticate):
     async def guest_send(workspace: UUID, account: UUID, publication: UUID, body: VisitorSend, request: Request):
         require_origin(request)
         async with tenant_session(request.app.state.engine, workspace) as session:
-            site = await _active_site(session, workspace, account, publication, write=True)
+            site = await active_web_chat_site(session, workspace, account, publication, write=True)
             params = {"tenant": workspace, "account": account, "publication": publication}
             visitor = await _visitor(session, request, params)
             if visitor is None:

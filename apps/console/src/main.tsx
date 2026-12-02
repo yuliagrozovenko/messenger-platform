@@ -4,7 +4,9 @@ import IdentityPanel, { type UserSession, type WorkspaceContext } from './Identi
 import Billing from './Billing';
 import ConsoleShell from './ConsoleShell';
 import Inbox from './Inbox';
-import VisitorChat, { readChatLocation } from './VisitorChat';
+import VisitorChat from './VisitorChat';
+import VisitorHelp from './VisitorHelp';
+import { readSupportLocation } from './publicSupport';
 import { readWorkspaceLocation, saveWorkspaceLocation, type WorkspaceView } from './sessionLocation';
 import './style.css';
 
@@ -156,9 +158,12 @@ function App() {
       {error&&<div role="alert" className="feedback error">{error}</div>}{notice&&<div role="status" className="feedback success">{notice}</div>}
   </ConsoleShell>;
 }
-const visitorPage = window.location.pathname.startsWith('/chat/');
+const path = window.location.pathname;
+const helpPage = path.startsWith('/help/');
+const chatPage = path.startsWith('/chat/');
 const root = createRoot(document.getElementById('root')!);
 import.meta.hot?.dispose(() => root.unmount());
 root.render(<React.StrictMode>
-  {visitorPage ? <VisitorChat location={readChatLocation(window.location.pathname)} /> : <App />}
+  {helpPage ? <VisitorHelp location={readSupportLocation(path, 'help')} />
+    : chatPage ? <VisitorChat location={readSupportLocation(path, 'chat')} /> : <App />}
 </React.StrictMode>);

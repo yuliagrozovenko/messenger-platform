@@ -1,18 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { date, plain, record, text, uuid } from './inboxPrivate';
+import { supportPath, type SupportLocation } from './publicSupport';
 import './VisitorChat.css';
 
-type ChatLocation = { workspace: string; account: string; publication: string };
 type Message = { id: string; direction: 'inbound' | 'outbound'; text: string; created_at: string };
 type Thread = { title: string; visitor: boolean; items: Message[] };
 type Send = { message_id: string; text: string };
-
-export function readChatLocation(path: string): ChatLocation | null {
-  const fields = path.split('/');
-  const [, view, workspace, account, publication] = fields;
-  return fields.length === 5 && view === 'chat' && uuid(workspace) && uuid(account) && uuid(publication)
-    ? { workspace: workspace.toLowerCase(), account: account.toLowerCase(), publication: publication.toLowerCase() } : null;
-}
 
 function isMessage(value: unknown): value is Message {
   return record(value) && uuid(value.id) && (value.direction === 'inbound' || value.direction === 'outbound')
@@ -30,7 +23,7 @@ class ChatError extends Error {
   constructor(readonly status: number) { super('chat_request_failed'); }
 }
 
-export default function VisitorChat({ location }: { location: ChatLocation | null }) {
+export default function VisitorChat({ location }: { location: SupportLocation | null }) {
   const lang = navigator.language.toLowerCase().startsWith('en') ? 'en' : 'ru';
   const t = (ru: string, en: string) => lang === 'ru' ? ru : en;
   const [thread, setThread] = useState<Thread | null>(null);
@@ -133,7 +126,10 @@ export default function VisitorChat({ location }: { location: ChatLocation | nul
 
   return <main className="visitor-chat">
     <header className="visitor-chat-header"><span>{t('Чат поддержки', 'Support chat')}</span>
-      <h1>{thread?.title.trim() || t('Связаться с поддержкой', 'Contact support')}</h1></header>
+      <h1>{thread?.title.trim() || t('Связаться с поддержкой', 'Contact support')}</h1>
+      {thread && location && <a className="visitor-support-link" href={supportPath(location, 'help')}>
+        {t('База знаний', 'Help center')}</a>}
+    </header>
     {unavailable ? <p role="status" className="visitor-chat-notice">{t('Ссылка на чат недоступна.', 'This chat link is unavailable.')}</p>
       : !thread ? <p role="status" className="visitor-chat-notice">{error === null ? t('Открываем чат…', 'Opening chat…')
         : t('Связь с чатом прервана. Повторяем подключение.', 'The connection was interrupted. Reconnecting.')}</p>

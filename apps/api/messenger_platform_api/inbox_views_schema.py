@@ -28,6 +28,7 @@ AUTO_REPLY_POLICIES = f"{SCHEMA}.auto_reply_policies"
 AUTO_REPLY_SENDS = f"{SCHEMA}.auto_reply_sends"
 WEB_CHAT_SITES = f"{SCHEMA}.web_chat_sites"
 WEB_CHAT_SESSIONS = f"{SCHEMA}.web_chat_sessions"
+HELP_ARTICLES = f"{SCHEMA}.help_articles"
 
 
 async def install(url: str, runtime_role: str) -> None:
@@ -761,5 +762,39 @@ async def install(url: str, runtime_role: str) -> None:
                 await connection.exec_driver_sql(
                     f"CREATE POLICY web_chat_delete ON {WEB_CHAT_SESSIONS} FOR DELETE USING ({scope})")
                 await connection.exec_driver_sql(f'GRANT DELETE ON {WEB_CHAT_SESSIONS} TO "{runtime_role}"')
+            help_exists = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{HELP_ARTICLES}') IS NOT NULL")).scalar_one()
+            if not help_exists:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {HELP_ARTICLES} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        id uuid NOT NULL,
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        title text NOT NULL CHECK (char_length(btrim(title)) BETWEEN 1 AND 120),
+                        body text NOT NULL CHECK (char_length(btrim(body)) BETWEEN 1 AND 12000),
+                        published_title text CHECK (char_length(btrim(published_title)) BETWEEN 1 AND 120),
+                        published_body text CHECK (char_length(btrim(published_body)) BETWEEN 1 AND 12000),
+                        published_at timestamptz,
+                        updated_at timestamptz NOT NULL,
+                        CHECK ((published_at IS NULL) = (published_title IS NULL)
+                           AND (published_at IS NULL) = (published_body IS NULL)),
+                        PRIMARY KEY (tenant_id, account_id, id),
+                        FOREIGN KEY (tenant_id, account_id)
+                            REFERENCES public.messenger_accounts (tenant_id, id) ON DELETE CASCADE
+                    )
+                """)
+                scope = """tenant_id=NULLIF(current_setting('app.tenant_id', true), '')::uuid
+                    AND account_id=NULLIF(current_setting('app.help_account', true), '')::uuid"""
+                editor = f"({scope}) AND current_setting('app.help_editor', true)='1'"
+                await connection.exec_driver_sql(f"ALTER TABLE {HELP_ARTICLES} ENABLE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(f"ALTER TABLE {HELP_ARTICLES} FORCE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(f"CREATE POLICY help_read ON {HELP_ARTICLES} FOR SELECT "
+                    f"USING (({scope}) AND (published_at IS NOT NULL OR current_setting('app.help_editor', true)='1'))")
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY help_insert ON {HELP_ARTICLES} FOR INSERT WITH CHECK ({editor})")
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY help_update ON {HELP_ARTICLES} FOR UPDATE USING ({editor}) WITH CHECK ({editor})")
+                await connection.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON {HELP_ARTICLES} TO "{runtime_role}"')
     finally:
         await engine.dispose()
