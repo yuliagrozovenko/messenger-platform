@@ -1,1 +1,147 @@
-.billing-refunds{margin-top:32px;min-width:0}.billing-refunds h2{font-size:18px;margin:0}.billing-refunds .billing-financial-list article{flex-direction:column}.billing-balance{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:22px 0}.billing-balance>div{background:#f6f8fa;border:1px solid #e1e9ed;border-radius:8px;padding:15px;min-width:0}.billing-balance span{font-size:11px;color:#738998;display:block;margin-bottom:10px}.billing-balance strong{font-size:19px;font-weight:500;overflow-wrap:anywhere}.billing-refund-form{display:flex;gap:16px;align-items:flex-end;margin:20px 0}.billing-refund-form .billing-refund-field{display:flex;flex-direction:column;gap:9px;font-size:12px;min-width:0;flex:1}.billing-refund-form input{box-sizing:border-box;width:100%;padding:11px;border:1px solid #dce5e9;border-radius:7px;background:#fff;color:#294652;font:inherit}.billing-refund-form small{font-size:11px;color:#738998}.billing-refund-actions{display:flex;flex-wrap:wrap;gap:10px}.billing-refund-actions button{font-size:11px}.billing-hold{border-top:1px solid #e7edf0;padding:17px 0;font-size:12px}.billing-hold>strong{color:#9e6037}.billing-hold p{line-height:1.6;color:#738998}.billing-hold .billing-period{margin:15px 0 0}.billing-confirmation{border:1px solid #dce5e9;border-radius:12px;box-shadow:0 20px 100px #20384c30;background:#fff;padding:28px;width:min(490px,calc(100% - 44px));box-sizing:border-box;color:#294652}.billing-confirmation::backdrop{background:#15334580}.billing-confirmation h3{font-size:18px;margin:0 0 20px}.billing-confirmation>strong{font-size:24px;overflow-wrap:anywhere}.billing-confirmation p{font-size:13px;line-height:1.7}.billing-confirmation .billing-payment-actions{margin-top:22px}.billing-refunds .billing-retry button{margin:8px 10px 0 0}@media(max-width:1050px){.billing-balance{grid-template-columns:1fr 1fr}}@media(max-width:750px){.billing-balance{gap:10px}.billing-balance>div{padding:12px}.billing-balance strong{font-size:17px}.billing-refund-form{align-items:stretch;flex-direction:column}.billing-refund-actions{flex-direction:column;align-items:flex-start}.billing-confirmation{padding:22px}.billing-confirmation .billing-payment-actions{align-items:stretch}}
+.billing-refunds {
+  margin-top: 32px;
+  min-width: 0;
+}
+.billing-refunds h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.billing-refunds .billing-financial-list article {
+  flex-direction: column;
+}
+.billing-balance {
+  display: grid;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  gap: 12px;
+  margin: 20px 0;
+}
+.billing-balance>div {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 16px;
+  min-width: 0;
+}
+.billing-balance span {
+  font-size: 12px;
+  color: var(--muted);
+  display: block;
+  margin-bottom: 8px;
+}
+.billing-balance strong {
+  font-size: 19px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.billing-refund-form {
+  display: flex;
+  gap: 16px;
+  align-items: flex-end;
+  margin: 20px 0;
+}
+.billing-refund-form .billing-refund-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  min-width: 0;
+  flex: 1;
+}
+.billing-refund-form input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--secondary-ink);
+  font: inherit;
+}
+.billing-refund-form small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.billing-refund-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.billing-refund-actions button {
+  font-size: 12px;
+}
+.billing-hold {
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+  font-size: 12px;
+}
+.billing-hold>strong {
+  color: var(--warning);
+}
+.billing-hold p {
+  line-height: 1.6;
+  color: var(--muted);
+}
+.billing-hold .billing-period {
+  margin: 16px 0 0;
+}
+.billing-confirmation {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 20px 100px #20272526;
+  background: var(--panel);
+  padding: 28px;
+  width: min(490px,calc(100% - 44px));
+  box-sizing: border-box;
+  color: var(--secondary-ink);
+}
+.billing-confirmation::backdrop {
+  background: #20272580;
+}
+.billing-confirmation h3 {
+  font-size: 18px;
+  margin: 0 0 20px;
+}
+.billing-confirmation>strong {
+  font-size: 24px;
+  overflow-wrap: anywhere;
+}
+.billing-confirmation p {
+  font-size: 13px;
+  line-height: 1.7;
+}
+.billing-confirmation .billing-payment-actions {
+  margin-top: 20px;
+}
+.billing-refunds .billing-retry button {
+  margin: 8px 8px 0 0;
+}
+@media(max-width:1050px) {
+  .billing-balance {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media(max-width:750px) {
+  .billing-balance {
+    gap: 8px;
+  }
+  .billing-balance>div {
+    padding: 12px;
+  }
+  .billing-balance strong {
+    font-size: 17px;
+  }
+  .billing-refund-form {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .billing-refund-actions {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .billing-confirmation {
+    padding: 20px;
+  }
+  .billing-confirmation .billing-payment-actions {
+    align-items: stretch;
+  }
+}
