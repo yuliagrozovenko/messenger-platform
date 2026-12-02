@@ -181,6 +181,7 @@ async def synthetic_max_accounts(session, accounts):
 
 
 def create_app(settings=None, engine=None, identity_engine=None, *, max_identity_probe=None):
+    from .email_test import EMAIL, email_reply_ready, email_test_available, email_test_mailbox
     from .telegram_test import TELEGRAM_BOT, telegram_reply_ready, telegram_test_available
     settings = settings or Settings.from_env()
     media_service = None
@@ -396,9 +397,11 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
         synthetic_max = await synthetic_max_accounts(auth.session, rows)
         from .web_chat import web_chat_synthetic
         return {"items": [{"id": str(r["id"]), "name": r["name"], "connector_type": r["connector_type"],
-                           "status": r["status"], "synthetic": r["connector_type"] in {"simulator", TELEGRAM_BOT} or r["id"] in synthetic_max
-                           or (r["connector_type"] == "web_chat" and web_chat_synthetic(settings))} for r in rows],
-                **({"telegram_test_available": True} if telegram_test_available(settings) else {})}
+                           "status": r["status"], "synthetic": r["connector_type"] in {"simulator", TELEGRAM_BOT, EMAIL} or r["id"] in synthetic_max
+                           or (r["connector_type"] == "web_chat" and web_chat_synthetic(settings)),
+                           **({"test_mailbox": email_test_mailbox(r["id"])} if r["connector_type"] == EMAIL else {})} for r in rows],
+                **({"telegram_test_available": True} if telegram_test_available(settings) else {}),
+                **({"email_test_available": True} if email_test_available(settings) else {})}
 
     @app.get("/v1/accounts/{account_id}/capabilities")
     async def capabilities(account_id: UUID, auth: Auth = Depends(authenticate)):
@@ -410,9 +413,11 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
             from messenger_contracts.capabilities import capabilities_for
             from messenger_contracts.models import ConnectorType
             result = {"account_id": str(account_id), **capabilities_for(ConnectorType(account["connector_type"]),
-                telegram_test=telegram_test_available(settings)).model_dump(mode="json")}
-            if account["connector_type"] == TELEGRAM_BOT:
+                telegram_test=telegram_test_available(settings), email_test=email_test_available(settings)).model_dump(mode="json")}
+            if account["connector_type"] in {TELEGRAM_BOT, EMAIL}:
                 result["test_only"] = True
+            if account["connector_type"] == EMAIL:
+                result["test_mailbox"] = email_test_mailbox(account_id)
             if account["connector_type"] == "web_chat":
                 from .web_chat import web_chat_synthetic
                 result["synthetic"] = web_chat_synthetic(settings)
@@ -491,6 +496,18 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
                 send_message_body(destination_id, body.content.text)
             except TelegramContractError as error:
                 raise HTTPException(422, str(error)) from None
+        elif account["connector_type"] == EMAIL:
+            from messenger_contracts.email_text import EmailContractError, plain_text
+            if not email_test_available(settings):
+                raise HTTPException(409, "capability_not_supported")
+            if account["status"] != "connected":
+                raise HTTPException(409, "account_not_ready")
+            if not email_reply_ready(account["status"], conversation, settings):
+                raise HTTPException(409, "email_thread_unavailable")
+            try:
+                plain_text(body.content.text)
+            except EmailContractError as error:
+                raise HTTPException(422, str(error)) from None
         elif account["connector_type"] == "max_bot_api" and app.state.max_connection_service.synthetic_enabled:
             from messenger_connector_max.text_transport import UserDestination, ChatDestination
             from messenger_connector_max.provider_payload import MaxContractError
@@ -549,7 +566,7 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
             expires_at=expires_at, not_before=not_before)
         row = await enqueue_outbound(auth.session, conversation, values, period["id"],
             connection_id=connection["id"] if connection is not None else None,
-            generation=account["generation"] if connection is not None or account["connector_type"] == TELEGRAM_BOT else None)
+            generation=account["generation"] if connection is not None or account["connector_type"] in {TELEGRAM_BOT, EMAIL} else None)
         if auth.key_id:
             await auth.session.execute(update(m.api_keys).where(m.api_keys.c.id==auth.key_id).values(last_used_at=now))
         await append_refresh(auth.session, realtime, ("list", "thread", "attention"))

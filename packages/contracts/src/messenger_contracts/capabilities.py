@@ -7,7 +7,7 @@ FEATURES = (
 )
 
 
-def capabilities_for(connector: ConnectorType | str, *, telegram_test=False) -> ConnectorCapabilities:
+def capabilities_for(connector: ConnectorType | str, *, telegram_test=False, email_test=False) -> ConnectorCapabilities:
     connector = ConnectorType(connector)
     features = {
         feature: Capability(
@@ -50,6 +50,14 @@ def capabilities_for(connector: ConnectorType | str, *, telegram_test=False) -> 
             features[feature] = Capability(support=CapabilitySupport.SUPPORTED,
                 evidence="A synthetic Telegram account uses Bot API text envelopes and the durable Inbox queue.",
                 checked_on="2026-12-02")
+    elif connector == ConnectorType.EMAIL and email_test:
+        availability = "simulator_only"
+        features = {feature: Capability(support=CapabilitySupport.UNSUPPORTED,
+            evidence="The Email sandbox exchanges single-part plain text.", checked_on="2026-12-03") for feature in FEATURES}
+        for feature in ("onboarding", "send_text", "receive_text"):
+            features[feature] = Capability(support=CapabilitySupport.SUPPORTED,
+                evidence="A synthetic mailbox threads RFC 5322 messages and sends replies through the durable Inbox queue.",
+                checked_on="2026-12-03")
     elif connector == ConnectorType.MAX_OPEN_CLIENT:
         features["onboarding"] = Capability(
             support=CapabilitySupport.UNSUPPORTED,
@@ -60,6 +68,6 @@ def capabilities_for(connector: ConnectorType | str, *, telegram_test=False) -> 
     return ConnectorCapabilities(
         connector_type=connector,
         availability=availability,
-        synthetic=connector in (ConnectorType.SIMULATOR, ConnectorType.TELEGRAM_BOT_API),
+        synthetic=connector in (ConnectorType.SIMULATOR, ConnectorType.TELEGRAM_BOT_API, ConnectorType.EMAIL),
         features=features,
     )

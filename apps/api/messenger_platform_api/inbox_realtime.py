@@ -26,6 +26,7 @@ from starlette.responses import Response
 from . import conversation_models as cm, inbox_realtime_models as rt, models as m
 from .db import set_tenant
 from .permissions import membership_can
+from .email_test import EMAIL, email_reply_ready
 from .telegram_test import TELEGRAM_BOT, telegram_reply_ready
 from .identity import require_bootstrap_origin, stream_cookie_user, stream_session_authority
 
@@ -383,7 +384,7 @@ async def append_workspace_policy(session, tenant_id):
 
 
 async def _account_synthetic(session, account, settings):
-    if account["connector_type"] in {"simulator", TELEGRAM_BOT}:
+    if account["connector_type"] in {"simulator", TELEGRAM_BOT, EMAIL}:
         return True
     if account["connector_type"] == "web_chat":
         from .web_chat import web_chat_synthetic
@@ -775,6 +776,8 @@ async def _reply_policy(session, tenant_id, account, conversation, settings):
         ready = await web_chat_target_available(session, account, conversation["destination_kind"], conversation["destination_id"])
     elif account["connector_type"] == TELEGRAM_BOT:
         ready = telegram_reply_ready(account["status"], conversation, settings)
+    elif account["connector_type"] == EMAIL:
+        ready = email_reply_ready(account["status"], conversation, settings)
     elif account["connector_type"] == "max_bot_api":
         from .max_connections import connection_ready
         from messenger_connector_max.text_transport import ChatDestination, UserDestination

@@ -20,6 +20,7 @@ from .inbox_models import connector_credentials, provider_inbox, delivery_eviden
 from .security import utcnow, verify_key
 from .webhook_policy import eligible_endpoints
 from .inbox import ensure_conversation, allocate_message_link
+from .email_test import EMAIL, EMAIL_DOMAIN, IncomingEmail, email_test_available, incoming_email_destination, email_test_mailbox
 from .telegram_test import TELEGRAM_BOT, telegram_test_available
 
 
@@ -81,6 +82,8 @@ def parse_connector_token(token):
 
 def require_enabled(connector_type, settings):
     if connector_type == TELEGRAM_BOT and telegram_test_available(settings):
+        return
+    if connector_type == EMAIL and email_test_available(settings):
         return
     if connector_type != "simulator" or settings.environment not in ("development", "test"):
         raise IngressError("connector_ingress_disabled")
@@ -243,7 +246,7 @@ async def apply_status(session, grant, event, receipt_id, settings):
     return "processed", None, message["id"]
 
 
-async def ingest_event(engine, settings, token, event: IncomingText | StatusReceipt, *, connector_type="simulator"):
+async def ingest_event(engine, settings, token, event: IncomingText | StatusReceipt | IncomingEmail, *, connector_type="simulator"):
     tenant_id, _ = parse_connector_token(token)
     payload = event.model_dump(mode="json")
     payload_hash = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -252,6 +255,8 @@ async def ingest_event(engine, settings, token, event: IncomingText | StatusRece
         if grant.connector_type != connector_type:
             raise IngressError("invalid_connector_credential", 401)
         if connector_type == TELEGRAM_BOT and (not isinstance(event, IncomingText) or event.source != "live"):
+            raise IngressError("invalid_provider_event", 422)
+        if isinstance(event, IncomingEmail) != (connector_type == EMAIL):
             raise IngressError("invalid_provider_event", 422)
         # Same lock order as the worker: account before message. A generation
         # change and receipt processing cannot silently race under this boundary.
@@ -268,11 +273,16 @@ async def ingest_event(engine, settings, token, event: IncomingText | StatusRece
             raise IngressError("connector_identity_mismatch")
         if account["status"] in ("deleting", "deleted", "suspended"):
             raise IngressError("account_ingress_disabled")
-        if connector_type == TELEGRAM_BOT and account["status"] != "connected":
+        if connector_type in {TELEGRAM_BOT, EMAIL} and account["status"] != "connected":
             raise IngressError("account_ingress_disabled")
-        existing = (await session.execute(select(provider_inbox).where(provider_inbox.c.account_id == grant.account_id,
-            provider_inbox.c.generation == grant.generation, provider_inbox.c.connector_type == grant.connector_type,
-            provider_inbox.c.event_kind == event.kind, provider_inbox.c.provider_event_id == event.provider_event_id))).mappings().first()
+        if isinstance(event, IncomingEmail) and event.mailbox != email_test_mailbox(account["id"]):
+            raise IngressError("email_mailbox_mismatch")
+        receipts = select(provider_inbox).where(provider_inbox.c.account_id == grant.account_id,
+            provider_inbox.c.connector_type == grant.connector_type,
+            provider_inbox.c.event_kind == event.kind, provider_inbox.c.provider_event_id == event.provider_event_id)
+        if connector_type != EMAIL:
+            receipts = receipts.where(provider_inbox.c.generation == grant.generation)
+        existing = (await session.execute(receipts)).mappings().first()
         if existing:
             if existing["payload_hash"] != payload_hash:
                 raise IngressError("provider_event_conflict")
@@ -280,15 +290,22 @@ async def ingest_event(engine, settings, token, event: IncomingText | StatusRece
             return {"receipt_id": str(existing["id"]), "state": existing["state"], "duplicate": True,
                     "message_id": str(existing["message_id"]) if existing["message_id"] else None,
                     "error_code": existing["error_code"], "synthetic": True}
+        projection = event
+        if isinstance(event, IncomingEmail):
+            destination = await incoming_email_destination(session, account["id"], event)
+            if destination is None:
+                raise IngressError("email_thread_unavailable")
+            projection = IncomingText(provider_event_id=event.message_id, provider_message_id=event.message_id,
+                provider_chat_id=destination, occurred_at=event.occurred_at, text=event.text)
         receipt_id = uuid4()
         await session.execute(insert(provider_inbox).values(id=receipt_id, tenant_id=grant.tenant_id,
             account_id=grant.account_id, generation=grant.generation, connector_type=grant.connector_type,
             credential_id=grant.credential_id, provider_event_id=event.provider_event_id, event_kind=event.kind,
             payload_hash=payload_hash, payload=payload, state="received"))
-        if isinstance(event, IncomingText):
-            state, code, message_id = await apply_incoming(session, grant, event, receipt_id, account, settings)
+        if isinstance(projection, IncomingText):
+            state, code, message_id = await apply_incoming(session, grant, projection, receipt_id, account, settings)
         else:
-            state, code, message_id = await apply_status(session, grant, event, receipt_id, settings)
+            state, code, message_id = await apply_status(session, grant, projection, receipt_id, settings)
         await session.execute(update(provider_inbox).where(provider_inbox.c.id == receipt_id).values(
             state=state, error_code=code, message_id=message_id, processed_at=utcnow()))
         result = {"receipt_id": str(receipt_id), "state": state, "duplicate": state == "duplicate_message",
@@ -308,3 +325,15 @@ async def ingest_telegram_update(engine, settings, token, body):
     event = IncomingText(provider_event_id=str(incoming.update_id), provider_message_id=str(incoming.message_id),
         provider_chat_id=str(incoming.chat_id), occurred_at=incoming.occurred_at, text=incoming.text)
     return await ingest_event(engine, settings, token, event, connector_type=TELEGRAM_BOT)
+
+
+async def ingest_email_message(engine, settings, token, body):
+    from messenger_contracts.email_text import EmailContractError, read_email
+    try:
+        email = read_email(body)
+    except EmailContractError as error:
+        raise IngressError(str(error), 422) from None
+    if email.sender == email.mailbox or email.message_id.endswith(f"@{EMAIL_DOMAIN}>"):
+        raise IngressError("invalid_email_sender_identity", 422)
+    event = IncomingEmail.model_validate(email, from_attributes=True)
+    return await ingest_event(engine, settings, token, event, connector_type=EMAIL)

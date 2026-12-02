@@ -139,8 +139,8 @@ def test_only_exact_mock_adapter_and_test_environment_can_dispatch():
 def test_local_claim_and_simulator_recovery_statements_filter_connector():
     claim = sql.CLAIM_ACCOUNT.compile()
     assert "messenger_accounts.connector_type IN" in str(claim)
-    assert set(claim.params["connector_type_1"]) == {"simulator", "web_chat", "telegram_bot_api"}
-    assert set(claim.params["connector_type_2"]) == {"web_chat", "telegram_bot_api"}
+    assert set(claim.params["connector_type_1"]) == {"simulator", "web_chat", "telegram_bot_api", "email"}
+    assert set(claim.params["connector_type_2"]) == {"web_chat", "telegram_bot_api", "email"}
 
     recovery = sql.RECOVER_ACCOUNT.compile()
     assert "messenger_accounts.connector_type =" in str(recovery)

@@ -6,6 +6,7 @@ in tenant_session; no tenant, credentials or row results are cached in this modu
 from sqlalchemy import and_, bindparam, or_, select, update
 
 from messenger_platform_api import models as m
+from messenger_platform_api.email_test import EMAIL
 from messenger_platform_api.telegram_test import TELEGRAM_BOT
 from messenger_platform_api.webhook_policy import eligible_endpoints
 
@@ -32,9 +33,9 @@ _head_job = (select(m.outbox.c.id).where(m.outbox.c.account_id == m.accounts.c.i
 _busy_accounts = select(m.outbox.c.account_id).where(m.outbox.c.state == "dispatching")
 CLAIM_ACCOUNT = (select(m.accounts).join(m.outbox, m.outbox.c.id == _head_job)
     .join(m.messages, m.messages.c.id == m.outbox.c.message_id)
-    .where(m.accounts.c.connector_type.in_(("simulator", "web_chat", TELEGRAM_BOT)), m.accounts.c.id.not_in(_busy_accounts),
+    .where(m.accounts.c.connector_type.in_(("simulator", "web_chat", TELEGRAM_BOT, EMAIL)), m.accounts.c.id.not_in(_busy_accounts),
         or_(m.messages.c.expires_at <= bindparam("now"),
-        and_(or_(m.accounts.c.status == "connected", m.accounts.c.connector_type.in_(("web_chat", TELEGRAM_BOT))),
+        and_(or_(m.accounts.c.status == "connected", m.accounts.c.connector_type.in_(("web_chat", TELEGRAM_BOT, EMAIL))),
             m.messages.c.not_before <= bindparam("now"))))
     .order_by(m.accounts.c.next_sequence, m.accounts.c.id)
     .with_for_update(of=m.accounts, key_share=True, skip_locked=True).limit(1))

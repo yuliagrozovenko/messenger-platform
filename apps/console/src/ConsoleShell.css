@@ -213,6 +213,7 @@
 .identity-workspace .identity-user button { margin-inline-start: auto; }
 .simulator-controls { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
 .simulator-controls p { margin: 0 0 8px; }
+.test-mailbox code { overflow-wrap: anywhere; }
 .simulator-controls .state { margin-inline-start: 4px; }
 .simulator-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .simulator-confirmation { padding: 12px; margin-top: 12px; border-radius: var(--radius-control); background: var(--raised); }

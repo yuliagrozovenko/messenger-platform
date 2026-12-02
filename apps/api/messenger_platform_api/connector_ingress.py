@@ -10,7 +10,7 @@ from messenger_common.http import BodyLimitMiddleware
 
 from .config import Settings
 from .db import make_engine
-from .provider_inbox import ProviderEvent, IngressError, ingest_event, ingest_telegram_update
+from .provider_inbox import ProviderEvent, IngressError, ingest_event, ingest_telegram_update, ingest_email_message
 
 
 def _credential(authorization):
@@ -69,6 +69,13 @@ def create_connector_app(settings=None, engine=None):
     @app.post("/internal/v1/telegram-test/updates", status_code=202)
     async def receive_telegram(body: dict, authorization: str | None = Header(default=None)):
         return await ingest_telegram_update(engine, settings, _credential(authorization), body)
+
+    @app.post("/internal/v1/email-test/messages", status_code=202)
+    async def receive_email(request: Request, authorization: str | None = Header(default=None)):
+        token = _credential(authorization)
+        if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "message/rfc822":
+            raise HTTPException(415, "email_rfc822_required")
+        return await ingest_email_message(engine, settings, token, await request.body())
 
     return app
 

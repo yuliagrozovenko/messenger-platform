@@ -18,6 +18,7 @@ from .db import set_tenant
 from .identity import current_user, identity_engine
 from .permissions import ROLE_ACTIONS, KEY_ACTIONS, membership_can
 from .security import create_api_key, utcnow
+from .email_test import EMAIL, email_test_available
 from .telegram_test import TELEGRAM_BOT, telegram_test_available
 
 
@@ -32,7 +33,7 @@ class WorkspaceCreate(Strict):
 
 class AccountCreate(Strict):
     name: str=Field(min_length=1,max_length=100)
-    connector_type: Literal["simulator","web_chat","telegram_bot_api","max_web","max_bot_api","whatsapp_web","whatsapp_cloud","max_open_client"]
+    connector_type: Literal["simulator","web_chat","telegram_bot_api","email","max_web","max_bot_api","whatsapp_web","whatsapp_cloud","max_open_client"]
 
 
 class KeyCreate(Strict):
@@ -184,7 +185,8 @@ def router(authenticate):
                 raise HTTPException(409, "idempotency_conflict")
             await management_deadlines(auth, request, key, member)
             return replay["response_snapshot"]
-        if body.connector_type == TELEGRAM_BOT and not telegram_test_available(request.app.state.settings):
+        if ((body.connector_type == TELEGRAM_BOT and not telegram_test_available(request.app.state.settings))
+                or (body.connector_type == EMAIL and not email_test_available(request.app.state.settings))):
             raise HTTPException(409, "capability_not_supported")
         subscription, period, now = await lock_subscription(auth.session, auth.tenant_id)
         now = await management_deadlines(auth, request, key, member)
@@ -213,17 +215,18 @@ def router(authenticate):
         account=(await auth.session.execute(select(m.accounts).where(m.accounts.c.id==account_id).with_for_update())).mappings().first()
         if not account:
             raise HTTPException(404,"not_found")
-        if account["connector_type"] not in {"simulator", "web_chat", TELEGRAM_BOT}:
+        if account["connector_type"] not in {"simulator", "web_chat", TELEGRAM_BOT, EMAIL}:
             raise HTTPException(409,"capability_not_supported")
-        if (account["connector_type"] == TELEGRAM_BOT and operation in {"start", "restart"}
-                and not telegram_test_available(request.app.state.settings)):
+        if operation in {"start", "restart"} and (
+                (account["connector_type"] == TELEGRAM_BOT and not telegram_test_available(request.app.state.settings))
+                or (account["connector_type"] == EMAIL and not email_test_available(request.app.state.settings))):
             raise HTTPException(409,"capability_not_supported")
         if account["status"] in ("deleted","deleting","suspended"):
             raise HTTPException(409,"account_state_conflict")
         key, member = await revalidate_management_access(auth, request, "accounts:connect", account_id)
         from .inbox_realtime import append_refresh, prepare_stream
         from .web_chat import web_chat_synthetic
-        synthetic = account["connector_type"] in {"simulator", TELEGRAM_BOT} or web_chat_synthetic(request.app.state.settings)
+        synthetic = account["connector_type"] in {"simulator", TELEGRAM_BOT, EMAIL} or web_chat_synthetic(request.app.state.settings)
         realtime = await prepare_stream(auth.session, auth.tenant_id, account_id, synthetic=synthetic)
         subscription, period, now = await lock_subscription(auth.session, auth.tenant_id)
         now = await management_deadlines(auth, request, key, member)

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from sqlalchemy import and_, func, insert, literal_column, or_, select, text, tuple_, update
 
 from . import conversation_models as cm, models as m
+from .email_test import EMAIL, email_reply_ready, email_thread_contexts
 from .identity import current_user
 from .permissions import ROLE_ACTIONS, membership_can
 
@@ -309,6 +310,9 @@ def router(authenticate, send):
     async def decorate(auth, row):
         from .main import message_view
         result = conversation_view(row, auth)
+        email = await email_thread_contexts(auth.session, [row])
+        if row["id"] in email:
+            result["email"] = email[row["id"]]
         if auth.key_id is None and "inbox:read" in auth.actions:
             from .inbox_attention import private_conversation_fields
             from .inbox_priorities import priorities_for_conversations
@@ -348,9 +352,12 @@ def router(authenticate, send):
             from .inbox_priorities import priorities_for_conversations
             private = await private_conversation_page_fields(auth, rows)
             priorities = await priorities_for_conversations(auth, rows)
+        email = await email_thread_contexts(auth.session, rows)
         result = []
         for row in rows:
             item = {**conversation_view(row, auth), **private.get(row["id"], {})}
+            if row["id"] in email:
+                item["email"] = email[row["id"]]
             if row["id"] in latest:
                 item["last_message"] = latest[row["id"]]
             if row["id"] in priorities:
@@ -558,8 +565,9 @@ def router(authenticate, send):
         contact_id = row["primary_contact_id"]
         if auth.key_id is None and "inbox:read" in auth.actions:
             from .telegram_test import TELEGRAM_BOT, telegram_reply_ready
-            if (row["connector_type"] == TELEGRAM_BOT and "reply" in result["allowed_actions"]
-                    and not telegram_reply_ready(row["account_status"], row, request.app.state.settings)):
+            readiness = {TELEGRAM_BOT: telegram_reply_ready, EMAIL: email_reply_ready}.get(row["connector_type"])
+            if ("reply" in result["allowed_actions"] and readiness
+                    and not readiness(row["account_status"], row, request.app.state.settings)):
                 result["allowed_actions"].remove("reply")
             if getattr(request.app.state, "media_upload_service", None) is not None:
                 result["media_uploads_available"] = True

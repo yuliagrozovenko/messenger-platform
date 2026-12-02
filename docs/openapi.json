@@ -11896,6 +11896,7 @@
               "simulator",
               "web_chat",
               "telegram_bot_api",
+              "email",
               "max_web",
               "max_bot_api",
               "whatsapp_web",

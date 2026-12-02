@@ -99,6 +99,16 @@ worker и connector ingress в `APP_ENV=development` или `APP_ENV=test`.
 `sendMessage` на выделенном тестовом боте.
 [Контракт тестового приёма](provider-inbox.md#тестовый-telegram)
 
+### Тестовый Email
+
+Задайте `EMAIL_TEST_ENABLED=1` на внутренних процессах API, worker
+и connector ingress в `APP_ENV=development` или `APP_ENV=test`.
+В настройках доступа владелец или администратор создаёт тестовый
+Email и видит его адрес. Контроллер принимает письма на отдельном
+внутреннем маршруте. Проверка приёма, цепочек, повтора и перезапуска
+доступна командой `python scripts/local.py test tests/test_email_test_channel.py -q`.
+[Контракт тестового приёма](provider-inbox.md#тестовый-email)
+
 ### Страница веб-чата
 
 Страница `/chat/...` обслуживается тем же хостом, что и кабинет. Прокси

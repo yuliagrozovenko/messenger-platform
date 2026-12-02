@@ -19,6 +19,7 @@ class Settings:
     allow_smtp_identity_email: bool = False
     inbox_follow_mail_enabled: bool = False
     telegram_test_enabled: bool = False
+    email_test_enabled: bool = False
     deployment_region: str = "local"
     worker_group: str = "local"
     billing_fake_enabled: bool = False
@@ -51,6 +52,7 @@ class Settings:
                    allow_smtp_identity_email=os.getenv("ALLOW_SMTP_IDENTITY_EMAIL") == "1",
                    inbox_follow_mail_enabled=os.getenv("INBOX_FOLLOW_MAIL_ENABLED") == "1",
                    telegram_test_enabled=os.getenv("TELEGRAM_TEST_ENABLED") == "1",
+                   email_test_enabled=os.getenv("EMAIL_TEST_ENABLED") == "1",
                    deployment_region=os.getenv("DEPLOYMENT_REGION", "local"),
                    worker_group=os.getenv("WORKER_GROUP", "local"),
                    billing_fake_enabled=os.getenv("BILLING_FAKE_ENABLED") == "1",

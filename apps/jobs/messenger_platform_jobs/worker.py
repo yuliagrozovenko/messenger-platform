@@ -12,6 +12,7 @@ from sqlalchemy.exc import (DBAPIError, DataError, IntegrityError, InternalError
     NotSupportedError, ProgrammingError, TimeoutError as DatabasePoolTimeout)
 
 from messenger_contracts import SendTextCommand, TextPayload
+from messenger_contracts.email_text import EmailContractError
 from messenger_contracts.simulator import DeterministicSimulator, StaleGeneration
 from messenger_contracts.telegram import TelegramContractError
 from messenger_platform_api import models as m
@@ -19,6 +20,7 @@ from messenger_platform_api import billing_models as bm
 from messenger_platform_api import billing_payment_models as pm, billing_refund_models as rm
 from messenger_platform_api.db import tenant_session
 from messenger_platform_api.security import utcnow, decrypt_secret, sign_webhook
+from messenger_platform_api.email_test import EMAIL, email_reply_ready, synthetic_email_acceptance
 from messenger_platform_api.telegram_test import TELEGRAM_BOT, synthetic_telegram_acceptance, telegram_reply_ready
 from messenger_platform_api.permissions import membership_can
 from messenger_platform_api.webhook_policy import require_delivery
@@ -412,6 +414,19 @@ class Worker:
                     await self._finish_locked(session, message, "provider_accepted", provider_message_id=f"web:{message['id']}")
                 else:
                     await self._finish_locked(session, message, "failed", error_code="web_chat_visitor_unavailable")
+                return {"completed": True}
+            if account["connector_type"] == EMAIL:
+                if job["generation"] != account["generation"]:
+                    await self._finish_locked(session, message, "failed", error_code="stale_generation")
+                elif not message["synthetic"] or not email_reply_ready(account["status"], conversation, self.settings):
+                    await self._finish_locked(session, message, "failed", error_code="email_thread_unavailable")
+                else:
+                    try:
+                        provider_id = await synthetic_email_acceptance(session, message)
+                    except EmailContractError as exc:
+                        await self._finish_locked(session, message, "failed", error_code=str(exc))
+                    else:
+                        await self._finish_locked(session, message, "provider_accepted", provider_message_id=provider_id)
                 return {"completed": True}
             if account["connector_type"] == TELEGRAM_BOT:
                 if job["generation"] != account["generation"]:
