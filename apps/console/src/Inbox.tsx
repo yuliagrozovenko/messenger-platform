@@ -22,6 +22,7 @@ import InboxHelpArticles from './InboxHelpArticles';
 import InboxContactSegments from './InboxContactSegments';
 import InboxContactConsent from './InboxContactConsent';
 import InboxCampaigns from './InboxCampaigns';
+import InboxMedia from './InboxMedia';
 import InboxCalendar from './InboxCalendar';
 import InboxRoutingRules, { parseRoutingRuleHit, RoutingRuleEvent, type RoutingRuleHit } from './InboxRoutingRules';
 import { FirstReplyBadge, firstReplyRefreshDelay, parseFirstReply, type FirstReply } from './InboxFirstReply';
@@ -66,6 +67,7 @@ type Conversation = {
   contact?: { id: string; provider_user_id: string; identity_evidence: string; created_at?: string } | null;
   contact_link?: ContactLink;
   following?: boolean;
+  media_uploads_available?: boolean;
 };
 type Account = { id: string; name?: string; display_name?: string; connector_type?: string };
 type Assignee = { membership_id: string; user_id?: string; email?: string; role?: string };
@@ -104,6 +106,7 @@ function conversationView(value: unknown, account: string): Conversation {
   }
   if (value.transfer_received !== undefined && typeof value.transfer_received !== 'boolean') throw new Unconfirmed();
   if (value.following !== undefined && typeof value.following !== 'boolean') throw new Unconfirmed();
+  if (value.media_uploads_available !== undefined && typeof value.media_uploads_available !== 'boolean') throw new Unconfirmed();
   if (value.team_assignment !== undefined) value.team_assignment = parseTeamAssignment(value.team_assignment);
   if (typeof value.synthetic !== 'boolean' || typeof value.history_only !== 'boolean' || (value.last_activity_at !== null && !utcDate(value.last_activity_at))) throw new Unconfirmed();
   if (value.last_message !== undefined && value.last_message !== null) value.last_message = messageView(value.last_message);
@@ -663,6 +666,8 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
           hub.request(['attention'], 'metadata', 0);
         }} />}
         {allowed('claim') && <button className="secondary" disabled={busy || Boolean(retry)} onClick={() => control('claim')}>{t('Взять диалог', 'Claim conversation')}</button>}{allowed('release') && <button className="secondary" disabled={busy || Boolean(retry)} onClick={() => control('release')}>{t('Освободить диалог', 'Release conversation')}</button>}{allowed('takeover') && <button className="secondary" disabled={busy || Boolean(retry)} onClick={() => control('takeover')}>{t('Перейти к ручному ответу', 'Take over manually')}</button>}{allowed('resume_automation') && <button className="secondary" disabled={busy || Boolean(retry)} onClick={() => control('resume_automation')}>{t('Возобновить автоматику', 'Resume automation')}</button>}{allowed('resolve') && <button className="secondary" disabled={busy || Boolean(retry)} onClick={() => control('resolve')}>{t('Решить диалог', 'Resolve conversation')}</button>}{allowed('reopen') && <button className="secondary" disabled={busy || Boolean(retry)} onClick={() => control('reopen')}>{t('Открыть снова', 'Reopen conversation')}</button>}</div>{allowed('assign') && <div className="inbox-assignment"><label>{t('Назначить оператора', 'Assign operator')}<select aria-label={t("Назначить оператора", "Assign operator")} value={assignee} onChange={event => setAssignee(event.target.value)}><option value="">{t('Выберите оператора', 'Select operator')}</option>{assignees.map(item => <option key={item.membership_id} value={item.membership_id}>{item.email ?? item.membership_id}{item.role ? ` · ${item.role}` : ''}</option>)}</select></label><button className="secondary" disabled={busy || Boolean(retry) || !assignee} onClick={() => control('assign', { assignee_membership_id: assignee })}>{t('Назначить', 'Assign')}</button>{detail.assignee_membership_id && <button className="quiet" disabled={busy || Boolean(retry)} onClick={() => control('assign', { assignee_membership_id: null })}>{t('Снять назначение', 'Clear assignment')}</button>}</div>}{detail.control_mode === 'manual' && <p className="inbox-mode-note">{t('Автоматика приостановлена только в этом диалоге. Уже начатая отправка может завершиться.', 'Automation is paused only in this conversation. A send already started may finish.')}</p>}</div>
+      {detail.media_uploads_available && <InboxMedia key={`media:${detail.id}`} lang={lang} account={account}
+        conversation={detail.id} request={privateRequest} formatDate={date} />}
       {detail.priority && <InboxPriority key={`priority:${detail.id}`} lang={lang} priority={detail.priority}
         disabled={busy || blocked} onSave={(value, version) => savePriority(detail.id, value, version)} />}
       {detail.team_assignment && <InboxTeamAssignment key={`team:${detail.id}`} lang={lang}

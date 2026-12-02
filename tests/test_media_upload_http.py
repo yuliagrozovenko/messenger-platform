@@ -258,6 +258,9 @@ async def _assert_ciphertext_decrypts(case, upload_id):
 
 async def test_http_large_upload_lost_acks_replay_cap_zero_conversion_and_delete_retains_charge(media_http_case):
     case = media_http_case
+    detail = await case.client.get(f"/v1/conversations/{case.conversation}")
+    _status(detail, 200)
+    assert detail.json()["media_uploads_available"] is True
     body, key = _body(case), "synthetic-http-reserve-ack"
     raw = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
     status, _, _ = await _asgi(case, "POST", "/v1/media/uploads", body=raw,

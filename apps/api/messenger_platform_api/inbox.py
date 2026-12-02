@@ -551,6 +551,8 @@ def router(authenticate, send):
         result = await decorate(auth, row)
         contact_id = row["primary_contact_id"]
         if auth.key_id is None and "inbox:read" in auth.actions:
+            if getattr(request.app.state, "media_upload_service", None) is not None:
+                result["media_uploads_available"] = True
             if await follows_installed(auth.session):
                 result["following"] = await conversation_following(auth, member, row)
             link = await load_contact_link(auth, row)
