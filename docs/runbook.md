@@ -71,6 +71,22 @@ python -m messenger_platform_api.migrate --inbox-views
 сохраняется. При выборочном дампе добавьте эту схему.
 Полный `pg_dump` включает её вместе с основной базой.
 
+### Проверка локального ClamAV
+
+Для локального clamd с временем в UTC передайте проверенные метаданные
+движка и загруженной базы daily. Подставьте значения своего стенда.
+
+```bash
+python apps/jobs/messenger_platform_jobs/media_antivirus.py \
+  --port "$CLAMD_PORT" --engine-version "$CLAMD_ENGINE_VERSION" \
+  --daily-version "$CLAMD_DAILY_VERSION" --built-at "$CLAMD_DAILY_BUILT_AT"
+```
+
+Команда возвращает код 0 при совпадении версии и времени сборки с
+указанными метаданными, если базе до 48 часов. Результат проверки
+относится к версии процесса. Допуск файла к выдаче требует сохранённого
+результата сканирования его байтов. [Компоненты сканирования](media-components.md#clamav-instream)
+
 ### Почтовые сводки Inbox
 
 `INBOX_FOLLOW_MAIL_ENABLED=1` включает настройку в API и обработку в

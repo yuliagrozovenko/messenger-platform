@@ -1,9 +1,8 @@
-"""Bounded INSTREAM observations, not scanner readiness or a clean-file attestation.
+"""Bounded loopback observations for ClamAV VERSION and INSTREAM.
 
-The peer must be a literal loopback address configured by the application. Only
-the caller's immutable, bounded bytes are sent; no paths or other commands exist.
+Only fixed commands and caller-owned immutable bytes go to the peer. Socket
+observations are separate from daemon provenance and durable media authority.
 Protocol: https://docs.clamav.net/manual/Usage/ClamdProtocol.html
-Native engine/database provenance and media promotion are separate gates.
 """
 from __future__ import annotations
 
@@ -15,6 +14,7 @@ import re
 import socket
 import struct
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 
@@ -27,7 +27,7 @@ AntivirusCode = Literal[
     "av_clean_observed", "av_infected", "av_connect_timeout", "av_write_timeout",
     "av_read_timeout", "av_overall_timeout", "av_unavailable", "av_io_error",
     "av_reply_too_large", "av_reply_invalid", "av_reply_truncated",
-    "av_scan_error", "av_scan_limit",
+    "av_scan_error", "av_scan_limit", "av_version_observed", "av_version_mismatch", "av_database_stale",
 ]
 
 
@@ -39,6 +39,59 @@ class AntivirusObservation:
     sha256: str
     byte_length: int
     code: AntivirusCode
+
+
+_ENGINE_VERSION = re.compile(rb"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}")
+_VERSION_REPLY = re.compile(rb"ClamAV (" + _ENGINE_VERSION.pattern + rb")/([1-9][0-9]{0,9})/"
+    rb"(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+    rb" ( [1-9]|[12][0-9]|3[01]) ([0-9]{2}):([0-9]{2}):([0-9]{2}) ([0-9]{4})\x00")
+_MONTHS = b"Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+_WEEKDAYS = b"Mon Tue Wed Thu Fri Sat Sun".split()
+
+
+@dataclass(frozen=True)
+class ClamAVVersion:
+    engine_version: str
+    daily_version: int
+    # The daemon writes a ctime value in its own timezone.
+    reported_build_time: datetime
+
+
+@dataclass(frozen=True)
+class ClamAVVersionObservation:
+    version: ClamAVVersion | None
+    code: AntivirusCode
+
+
+@dataclass(frozen=True)
+class ClamAVDatabaseSnapshot:
+    """Expected engine and daily database identity from a verified deployment."""
+
+    engine_version: str
+    daily_version: int
+    built_at: datetime
+
+    def __post_init__(self):
+        if (type(self.engine_version) is not str or not self.engine_version.isascii()
+                or not _ENGINE_VERSION.fullmatch(self.engine_version.encode("ascii"))
+                or type(self.daily_version) is not int or not 1 <= self.daily_version < 2**32
+                or type(self.built_at) is not datetime or self.built_at.tzinfo is not timezone.utc
+                or self.built_at.microsecond != 0):
+            raise ValueError("antivirus_database_snapshot_invalid")
+
+    def match(self, observation: ClamAVVersionObservation, *, now: datetime) -> AntivirusCode:
+        """Compare an observation with preverified metadata, using UTC daemon config."""
+        if type(now) is not datetime or now.tzinfo is not timezone.utc:
+            raise ValueError("antivirus_database_clock_invalid")
+        if observation.version is None:
+            return observation.code
+        version = observation.version
+        if (version.engine_version != self.engine_version or version.daily_version != self.daily_version
+                or version.reported_build_time != self.built_at.replace(tzinfo=None)):
+            return "av_version_mismatch"
+        if not timedelta(0) <= now - self.built_at <= timedelta(hours=48):
+            return "av_database_stale"
+        return observation.code
 
 
 @dataclass(frozen=True)
@@ -106,6 +159,23 @@ def _classify(reply: bytes) -> tuple[AntivirusOutcome, AntivirusCode]:
     return "unconfirmed", "av_reply_invalid"
 
 
+def _parse_version(reply: bytes) -> ClamAVVersion:
+    if not reply.endswith(b"\0"):
+        raise _ScanFailure("av_reply_truncated")
+    match = _VERSION_REPLY.fullmatch(reply)
+    if not match:
+        raise _ScanFailure("av_reply_invalid")
+    engine, version, weekday, month, day, hour, minute, second, year = match.groups()
+    daily = int(version)
+    try:
+        built_at = datetime(int(year), _MONTHS.index(month) + 1, int(day), int(hour), int(minute), int(second))
+    except ValueError:
+        raise _ScanFailure("av_reply_invalid") from None
+    if not 1 <= daily < 2**32 or _WEEKDAYS[built_at.weekday()] != weekday:
+        raise _ScanFailure("av_reply_invalid")
+    return ClamAVVersion(engine.decode("ascii"), daily, built_at)
+
+
 @dataclass(frozen=True)
 class ClamAVInstreamClient:
     endpoint: ClamAVEndpoint
@@ -133,10 +203,23 @@ class ClamAVInstreamClient:
         if len(data) > MAX_PAYLOAD_BYTES:
             raise ValueError("antivirus_payload_too_large")
         digest = hashlib.sha256(data).hexdigest()
+        try:
+            outcome, code = _classify(await self._exchange(data))
+        except _ScanFailure as error:
+            outcome, code = "unconfirmed", error.code
+        return AntivirusObservation(outcome, digest, len(data), code)
+
+    async def probe_version(self) -> ClamAVVersionObservation:
+        """Read the fixed VERSION command as an observation of the loopback daemon."""
+        try:
+            version = _parse_version(await self._exchange(None))
+        except _ScanFailure as error:
+            return ClamAVVersionObservation(None, error.code)
+        return ClamAVVersionObservation(version, "av_version_observed")
+
+    async def _exchange(self, data: bytes | None) -> bytes:
         sock = None
         phase = "connect"
-        outcome: AntivirusOutcome = "unconfirmed"
-        code: AntivirusCode = "av_io_error"
         try:
             async with asyncio.timeout(self.timeouts.overall):
                 loop = asyncio.get_running_loop()
@@ -149,12 +232,14 @@ class ClamAVInstreamClient:
                 await _phase(loop.sock_connect(sock, (self.endpoint.host, self.endpoint.port)),
                              self.timeouts.connect, "av_connect_timeout")
                 phase = "write"
-                await _phase(loop.sock_sendall(sock, b"zINSTREAM\0"), self.timeouts.write, "av_write_timeout")
-                for offset in range(0, len(data), self.chunk_bytes):
-                    chunk = data[offset:offset + self.chunk_bytes]
-                    await _phase(loop.sock_sendall(sock, struct.pack("!I", len(chunk)) + chunk),
-                                 self.timeouts.write, "av_write_timeout")
-                await _phase(loop.sock_sendall(sock, b"\0\0\0\0"), self.timeouts.write, "av_write_timeout")
+                command = b"zINSTREAM\0" if data is not None else b"zVERSION\0"
+                await _phase(loop.sock_sendall(sock, command), self.timeouts.write, "av_write_timeout")
+                if data is not None:
+                    for offset in range(0, len(data), self.chunk_bytes):
+                        chunk = data[offset:offset + self.chunk_bytes]
+                        await _phase(loop.sock_sendall(sock, struct.pack("!I", len(chunk)) + chunk),
+                                     self.timeouts.write, "av_write_timeout")
+                    await _phase(loop.sock_sendall(sock, b"\0\0\0\0"), self.timeouts.write, "av_write_timeout")
                 phase = "read"
                 reply = bytearray()
                 while True:
@@ -163,23 +248,49 @@ class ClamAVInstreamClient:
                     if not part:
                         # A NUL record alone is insufficient: non-session commands
                         # must end with normal EOF, without a trailing record/byte.
-                        outcome, code = _classify(bytes(reply))
-                        break
+                        return bytes(reply)
                     reply.extend(part)
                     if len(reply) > MAX_REPLY_BYTES:
                         raise _ScanFailure("av_reply_too_large")
                     if b"\0" in reply and reply.index(0) != len(reply) - 1:
                         raise _ScanFailure("av_reply_invalid")
-        except _ScanFailure as error:
-            code = error.code
         except TimeoutError:
-            code = "av_overall_timeout"
+            raise _ScanFailure("av_overall_timeout") from None
         except OSError:
-            code = "av_unavailable" if phase == "connect" else "av_io_error"
+            raise _ScanFailure("av_unavailable" if phase == "connect" else "av_io_error") from None
         finally:
             if sock is not None:
                 try:
                     sock.close()
                 except OSError:
                     pass
-        return AntivirusObservation(outcome, digest, len(data), code)
+
+
+def main(argv=None) -> int:
+    import argparse
+    import json
+
+    parser = argparse.ArgumentParser(description="Check a local ClamAV daemon against verified database metadata")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--engine-version", required=True)
+    parser.add_argument("--daily-version", type=int, required=True)
+    parser.add_argument("--built-at", required=True, help="Verified daily database build time in UTC, to the second")
+    args = parser.parse_args(argv)
+    try:
+        snapshot = ClamAVDatabaseSnapshot(args.engine_version, args.daily_version, datetime.fromisoformat(args.built_at))
+        client = ClamAVInstreamClient(ClamAVEndpoint(args.host, args.port))
+    except ValueError:
+        parser.error("invalid_clamav_probe_configuration")
+    observation = asyncio.run(client.probe_version())
+    code = snapshot.match(observation, now=datetime.now(timezone.utc))
+    result = {"code": code}
+    if observation.version is not None:
+        result.update(engine_version=observation.version.engine_version, daily_version=observation.version.daily_version,
+                      reported_build_time=observation.version.reported_build_time.isoformat())
+    print(json.dumps(result, sort_keys=True))
+    return 0 if code == "av_version_observed" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

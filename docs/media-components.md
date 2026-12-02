@@ -76,8 +76,8 @@ detector for markup or PDF-looking ASCII. Future downloads must use a canonical
 `messenger_platform_jobs.media_antivirus.ClamAVInstreamClient.scan(data)` sends
 the same immutable bounded bytes to one application-configured numeric loopback
 endpoint. Hostnames, scoped and IPv4-mapped IPv6 addresses, paths, URLs and remote
-addresses are rejected. The client never submits a filesystem path or another
-ClamAV command. Each invocation owns and synchronously closes its socket.
+addresses are rejected. The client sends fixed INSTREAM and VERSION commands
+over separate connections. Each invocation owns and synchronously closes its socket.
 
 Chunks are at most 64 KiB, the reply at most 4096 bytes, and connection/write/read
 operations have deadlines within a maximum 15 second total deadline. Cancellation
@@ -91,13 +91,25 @@ records/bytes, resets, unavailable peers and timeouts also remain `unconfirmed`.
 Every result includes the caller-computed SHA-256 and length; raw signature names
 and native diagnostics never enter its fixed failure codes.
 
-A clean observation does not authenticate the daemon, attest database freshness,
-record a durable scanner proof or permit media promotion. Native provenance,
-complete verified databases and the future dedicated scanner role/claim/capture
-flow are separate requirements. The local ClamAV database set remains incomplete:
-`main.cvd` received official CDN 429. There has been no clamd start or antivirus
-scan; [the prerequisite record](media-scanner-prerequisites.md) preserves the
-partial updater result and cooldown.
+The VERSION probe waits for one NUL-terminated record and normal EOF. It parses
+the engine version, daily database number and build timestamp. A comparison
+uses metadata from the verified deployment and expects clamd to report time in
+UTC. The comparison rejects an unexpected version or build timestamp, a future
+build, and a daily database older than 48 hours.
+
+On the Linux cloud stand, the Debian 13 packages for ClamAV 1.4.6 were checked
+against the archive-signed package index and extracted into the workspace.
+The daemon bound to loopback with an upstream unit-test CVD and a synthetic
+marker signature. Actual INSTREAM returned clean observations for the demo TXT
+and PNG, and FOUND for the marker. VERSION matched the fixture version and
+timestamp, the CLI rejected its age, and the probe returned unavailable after
+the daemon stopped. The environment network proxy returned 403 for the official
+signature CDN.
+
+These results cover the native protocol and version check. Media promotion
+still requires the qualified daemon and production database provenance, plus
+durable scan evidence. The [prerequisite record](media-scanner-prerequisites.md)
+covers the separate Windows setup and updater history.
 
 ## Original authority between SQL and file I/O
 

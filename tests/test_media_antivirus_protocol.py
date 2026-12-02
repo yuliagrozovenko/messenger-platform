@@ -6,6 +6,7 @@ import struct
 import time
 from contextlib import asynccontextmanager
 from dataclasses import FrozenInstanceError, asdict
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -13,6 +14,7 @@ from messenger_platform_jobs.media_antivirus import (
     MAX_CHUNK_BYTES,
     MAX_PAYLOAD_BYTES,
     MAX_REPLY_BYTES,
+    ClamAVDatabaseSnapshot,
     ClamAVEndpoint,
     ClamAVInstreamClient,
     ClamAVTimeouts,
@@ -453,3 +455,86 @@ async def test_invalid_payload_is_rejected_before_any_network(monkeypatch, data,
     monkeypatch.setattr(socket, "socket", no_socket)
     with pytest.raises(ValueError, match="^" + code + "$"):
         await client.scan(data)
+
+
+VERSION = b"ClamAV 1.4.3/28162/Wed Dec  2 08:00:00 2026\0"
+BUILT_AT = datetime(2026, 12, 2, 8, tzinfo=timezone.utc)
+
+
+async def test_fixed_version_probe_waits_for_eof_and_compares_verified_metadata():
+    async def handler(reader, writer):
+        assert await reader.readexactly(9) == b"zVERSION\0"
+        writer.write(VERSION[:17])
+        await writer.drain()
+        writer.write(VERSION[17:])
+        await writer.drain()
+
+    async with fake_clamd(handler) as endpoint:
+        result = await ClamAVInstreamClient(endpoint).probe_version()
+    assert result.code == "av_version_observed"
+    assert result.version.engine_version == "1.4.3"
+    assert result.version.daily_version == 28162
+    assert result.version.reported_build_time == BUILT_AT.replace(tzinfo=None)
+
+    snapshot = ClamAVDatabaseSnapshot("1.4.3", 28162, BUILT_AT)
+    assert snapshot.match(result, now=BUILT_AT + timedelta(hours=48)) == "av_version_observed"
+    assert snapshot.match(result, now=BUILT_AT + timedelta(hours=48, seconds=1)) == "av_database_stale"
+    assert snapshot.match(result, now=BUILT_AT - timedelta(seconds=1)) == "av_database_stale"
+    for mismatch in (
+        ClamAVDatabaseSnapshot("1.4.4", 28162, BUILT_AT),
+        ClamAVDatabaseSnapshot("1.4.3", 28163, BUILT_AT),
+        ClamAVDatabaseSnapshot("1.4.3", 28162, BUILT_AT - timedelta(seconds=1)),
+    ):
+        assert mismatch.match(result, now=BUILT_AT) == "av_version_mismatch"
+    with pytest.raises(ValueError, match="antivirus_database_clock_invalid"):
+        snapshot.match(result, now=BUILT_AT.replace(tzinfo=None))
+
+
+@pytest.mark.parametrize("reply,code", [
+    (b"ClamAV 1.4.3\0", "av_reply_invalid"),
+    (VERSION.replace(b"/28162/", b"/0/"), "av_reply_invalid"),
+    (VERSION.replace(b"/28162/", b"/4294967296/"), "av_reply_invalid"),
+    (VERSION.replace(b"Wed", b"Thu"), "av_reply_invalid"),
+    (VERSION.replace(b"Dec", b"Feb").replace(b"  2", b" 31"), "av_reply_invalid"),
+    (VERSION.replace(b"08:00:00", b"28:00:00"), "av_reply_invalid"),
+    (VERSION.replace(b"1.4.3", b"1.4.3-rc"), "av_reply_invalid"),
+    (VERSION[:-1], "av_reply_truncated"),
+    (VERSION + b"\0", "av_reply_invalid"),
+    (b"x" * (MAX_REPLY_BYTES + 1), "av_reply_too_large"),
+])
+async def test_incomplete_or_unexpected_version_is_not_a_database_observation(reply, code):
+    async def handler(reader, writer):
+        assert await reader.readexactly(9) == b"zVERSION\0"
+        writer.write(reply)
+        await writer.drain()
+
+    async with fake_clamd(handler) as endpoint:
+        result = await ClamAVInstreamClient(endpoint).probe_version()
+    assert result.code == code and result.version is None
+    snapshot = ClamAVDatabaseSnapshot("1.4.3", 28162, BUILT_AT)
+    assert snapshot.match(result, now=BUILT_AT) == code
+
+
+async def test_complete_version_record_without_peer_eof_times_out():
+    async def handler(reader, writer):
+        assert await reader.readexactly(9) == b"zVERSION\0"
+        writer.write(VERSION)
+        await writer.drain()
+        assert await reader.read() == b""
+
+    async with fake_clamd(handler) as endpoint:
+        result = await ClamAVInstreamClient(endpoint, short_timeouts()).probe_version()
+    assert result.code == "av_read_timeout" and result.version is None
+
+
+@pytest.mark.parametrize("engine,version,built", [
+    ("1.4.3-dev", 28162, BUILT_AT),
+    ("1.4.3\n", 28162, BUILT_AT),
+    ("1.4.3", True, BUILT_AT),
+    ("1.4.3", 4294967296, BUILT_AT),
+    ("1.4.3", 28162, BUILT_AT.replace(tzinfo=None)),
+    ("1.4.3", 28162, BUILT_AT.replace(microsecond=1)),
+])
+def test_database_snapshot_requires_bounded_identity_and_exact_utc(engine, version, built):
+    with pytest.raises(ValueError, match="antivirus_database_snapshot_invalid"):
+        ClamAVDatabaseSnapshot(engine, version, built)
