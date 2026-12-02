@@ -7,6 +7,7 @@ SCHEMA = "messenger_inbox_views"
 TABLE = f"{SCHEMA}.saved_views"
 FAVORITES = f"{SCHEMA}.favorites"
 CONTACT_PROFILES = f"{SCHEMA}.contact_profiles"
+CONTACT_SEGMENTS = f"{SCHEMA}.contact_segments"
 PRIORITIES = f"{SCHEMA}.conversation_priorities"
 SNOOZES = f"{SCHEMA}.conversation_snoozes"
 CONTACT_LINKS = f"{SCHEMA}.conversation_contact_links"
@@ -150,6 +151,35 @@ async def install(url: str, runtime_role: str) -> None:
                     CHECK (CASE WHEN jsonb_typeof(attributes) = 'array'
                         THEN jsonb_array_length(attributes) <= 8 ELSE false END)
                 """)
+            segments_exist = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{CONTACT_SEGMENTS}') IS NOT NULL")).scalar_one()
+            if not segments_exist:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {CONTACT_SEGMENTS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        id uuid NOT NULL,
+                        name text NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 80),
+                        filters jsonb NOT NULL CHECK (jsonb_typeof(filters)='object' AND pg_column_size(filters)<=2048),
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        archived_at timestamptz,
+                        updated_at timestamptz NOT NULL,
+                        PRIMARY KEY (tenant_id, account_id, id),
+                        FOREIGN KEY (tenant_id, account_id)
+                            REFERENCES public.messenger_accounts (tenant_id, id) ON DELETE CASCADE
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE UNIQUE INDEX uq_live_contact_segment_name ON {CONTACT_SEGMENTS} (tenant_id, account_id, lower(name))
+                    WHERE archived_at IS NULL
+                """)
+                segment_scope = """tenant_id=NULLIF(current_setting('app.tenant_id', true), '')::uuid
+                    AND account_id=NULLIF(current_setting('app.contact_segment_account', true), '')::uuid"""
+                await connection.exec_driver_sql(f"ALTER TABLE {CONTACT_SEGMENTS} ENABLE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(f"ALTER TABLE {CONTACT_SEGMENTS} FORCE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY segment_scope ON {CONTACT_SEGMENTS} USING ({segment_scope}) WITH CHECK ({segment_scope})")
+                await connection.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON {CONTACT_SEGMENTS} TO "{runtime_role}"')
             priorities_exist = (await connection.exec_driver_sql(
                 f"SELECT to_regclass('{PRIORITIES}') IS NOT NULL")).scalar_one()
             if not priorities_exist:
