@@ -7,6 +7,7 @@ import Inbox from './Inbox';
 import InboxReports from './InboxReports';
 import VisitorChat from './VisitorChat';
 import VisitorHelp from './VisitorHelp';
+import VisitorPortal from './VisitorPortal';
 import { readSupportLocation } from './publicSupport';
 import { canViewReports, readWorkspaceLocation, saveWorkspaceLocation, type ConsoleView, type WorkspaceView } from './sessionLocation';
 import './style.css';
@@ -164,9 +165,11 @@ function App() {
 const path = window.location.pathname;
 const helpPage = path.startsWith('/help/');
 const chatPage = path.startsWith('/chat/');
+const portalPage = path.startsWith('/portal/');
 const root = createRoot(document.getElementById('root')!);
 import.meta.hot?.dispose(() => root.unmount());
 root.render(<React.StrictMode>
   {helpPage ? <VisitorHelp location={readSupportLocation(path, 'help')} />
-    : chatPage ? <VisitorChat location={readSupportLocation(path, 'chat')} /> : <App />}
+    : chatPage ? <VisitorChat location={readSupportLocation(path, 'chat')} />
+    : portalPage ? <VisitorPortal location={readSupportLocation(path, 'portal')} /> : <App />}
 </React.StrictMode>);

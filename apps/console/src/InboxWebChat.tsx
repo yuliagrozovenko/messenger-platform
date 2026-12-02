@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { integer, record, Unconfirmed, usePrivatePanel, uuid, type PrivateRequest } from './inboxPrivate';
 import { useInboxRefresh } from './inboxRefresh';
+import { supportPath } from './publicSupport';
 
 type Publication = { publication_id: string | null; version: number; ready: boolean };
 type Feedback = { available: boolean; enabled: boolean; version: number };
@@ -30,7 +31,9 @@ export default function InboxWebChat({ account, workspace, lang, request }: {
   const path = `/v1/accounts/${account}/web-chat`;
   const feedbackPath = `${path}-feedback`;
   const heading = t('Публикация веб-чата', 'Web chat publication');
-  const link = settings?.publication_id ? `${window.location.origin}/chat/${workspace}/${account}/${settings.publication_id}` : '';
+  const location = settings?.publication_id ? { workspace, account, publication: settings.publication_id } : null;
+  const link = location ? `${window.location.origin}${supportPath(location, 'chat')}` : '';
+  const portal = location ? `${window.location.origin}${supportPath(location, 'portal')}` : '';
 
   async function perform(task: () => Promise<void>, background = false) {
     if (pending.current) return false;
@@ -78,6 +81,7 @@ export default function InboxWebChat({ account, workspace, lang, request }: {
     {settings && !settings.ready && <p>{t('Для публикации запустите аккаунт веб-чата.', 'Start the web chat account to publish it.')}</p>}
     {settings?.ready && <>
       {link && <label>{t('Ссылка для посетителей', 'Visitor link')}<input readOnly value={link} /></label>}
+      {portal && <label>{t('Ссылка на портал поддержки', 'Support portal link')}<input readOnly value={portal} /></label>}
       <div className="inbox-private-actions">
         <button className="secondary" type="button" disabled={busy || settings.version >= Number.MAX_SAFE_INTEGER}
           onClick={() => {
@@ -95,6 +99,8 @@ export default function InboxWebChat({ account, workspace, lang, request }: {
           }}>{link ? t('Отозвать ссылку', 'Revoke link') : t('Опубликовать', 'Publish')}</button>
         {link && <a className="secondary" href={link} target="_blank" rel="noopener noreferrer">
           {t('Страница посетителя', 'Visitor page')}</a>}
+        {portal && <a className="secondary" href={portal} target="_blank" rel="noopener noreferrer">
+          {t('Портал поддержки', 'Support portal')}</a>}
       </div>
     </>}
     {feedback?.available && <section className="inbox-web-chat-feedback" aria-label={t('Оценки поддержки', 'Support feedback')}>

@@ -33,6 +33,7 @@ AUTO_REPLY_POLICIES = f"{SCHEMA}.auto_reply_policies"
 AUTO_REPLY_SENDS = f"{SCHEMA}.auto_reply_sends"
 WEB_CHAT_SITES = f"{SCHEMA}.web_chat_sites"
 WEB_CHAT_SESSIONS = f"{SCHEMA}.web_chat_sessions"
+WEB_CHAT_REQUESTS = f"{SCHEMA}.web_chat_requests"
 WEB_CHAT_FEEDBACK = f"{SCHEMA}.web_chat_feedback_settings"
 WEB_CHAT_RATINGS = f"{SCHEMA}.web_chat_ratings"
 HELP_ARTICLES = f"{SCHEMA}.help_articles"
@@ -853,6 +854,32 @@ async def install(url: str, runtime_role: str) -> None:
                 await connection.exec_driver_sql(
                     f"CREATE POLICY web_chat_delete ON {WEB_CHAT_SESSIONS} FOR DELETE USING ({scope})")
                 await connection.exec_driver_sql(f'GRANT DELETE ON {WEB_CHAT_SESSIONS} TO "{runtime_role}"')
+            requests_exist = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{WEB_CHAT_REQUESTS}') IS NOT NULL")).scalar_one()
+            if not requests_exist:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {WEB_CHAT_REQUESTS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        id uuid NOT NULL,
+                        visitor_id uuid NOT NULL,
+                        creation_key uuid NOT NULL,
+                        PRIMARY KEY (tenant_id, account_id, id),
+                        UNIQUE (tenant_id, account_id, visitor_id, creation_key),
+                        FOREIGN KEY (tenant_id, account_id, visitor_id)
+                            REFERENCES {WEB_CHAT_SESSIONS} (tenant_id, account_id, id) ON DELETE CASCADE,
+                        CHECK (visitor_id <> id)
+                    )
+                """)
+                tenant = "tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid"
+                scope = f"{tenant} AND account_id=NULLIF(current_setting('app.web_chat_account', true), '')::uuid"
+                await connection.exec_driver_sql(f"ALTER TABLE {WEB_CHAT_REQUESTS} ENABLE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(f"ALTER TABLE {WEB_CHAT_REQUESTS} FORCE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY web_chat_request_read ON {WEB_CHAT_REQUESTS} FOR SELECT USING ({tenant})")
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY web_chat_request_insert ON {WEB_CHAT_REQUESTS} FOR INSERT WITH CHECK ({scope})")
+                await connection.exec_driver_sql(f'GRANT SELECT, INSERT ON {WEB_CHAT_REQUESTS} TO "{runtime_role}"')
             feedback_exists = (await connection.exec_driver_sql(
                 f"SELECT to_regclass('{WEB_CHAT_RATINGS}') IS NOT NULL")).scalar_one()
             if not feedback_exists:

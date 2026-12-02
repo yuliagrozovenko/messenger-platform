@@ -48,7 +48,7 @@ async def _settings(session, tenant, account):
     """), {"tenant": tenant, "account": account})).mappings().first()
 
 
-async def feedback_offer(session, tenant, account, visitor):
+async def feedback_offer(session, tenant, account, destination):
     if not await feedback_installed(session):
         return None
     return (await session.execute(text(f"""
@@ -68,7 +68,7 @@ async def feedback_offer(session, tenant, account, visitor):
         )=(c.tenant_id, c.account_id, c.id, c.last_inbound_live_sequence)
         WHERE p.tenant_id=:tenant AND p.account_id=:account AND p.enabled
             AND c.status='resolved' AND c.last_inbound_live_sequence>0
-            AND c.destination_kind='chat' AND c.destination_id=:visitor
+            AND c.destination_kind='chat' AND c.destination_id=:destination
             AND NOT EXISTS (
                 SELECT 1 FROM {MERGES} m WHERE (m.tenant_id, m.account_id, m.source_id)=(c.tenant_id, c.account_id, c.id)
                     AND m.released_at IS NULL
@@ -78,11 +78,11 @@ async def feedback_offer(session, tenant, account, visitor):
                 WHERE (x.tenant_id, x.source_account_id, x.source_id)=(c.tenant_id, c.account_id, c.id)
                     AND x.released_at IS NULL
             )
-    """), {"tenant": tenant, "account": account, "visitor": str(visitor)})).mappings().first()
+    """), {"tenant": tenant, "account": account, "destination": str(destination)})).mappings().first()
 
 
 def router(authenticate):
-    from .web_chat import active_web_chat_site, web_chat_account_query, web_chat_visitor
+    from .web_chat import active_web_chat_site, web_chat_account_query, web_chat_request_destination, web_chat_visitor
 
     routes = APIRouter(tags=["Web chat feedback"])
     settings_path = "/v1/accounts/{account_id}/web-chat-feedback"
@@ -122,15 +122,19 @@ def router(authenticate):
             return FeedbackSettings(available=True, enabled=body.enabled, version=version)
 
     @routes.post("/v1/web-chat/{workspace}/{account}/{publication}/feedback", response_model=VisitorFeedback)
-    async def submit(workspace: UUID, account: UUID, publication: UUID, body: FeedbackSubmission, request: Request):
+    async def submit(workspace: UUID, account: UUID, publication: UUID, body: FeedbackSubmission, request: Request,
+                     request_id: UUID | None = None):
         require_origin(request)
         async with tenant_session(request.app.state.engine, workspace) as session:
             await active_web_chat_site(session, workspace, account, publication, write=True)
             params = {"tenant": workspace, "account": account, "publication": publication}
             visitor = await web_chat_visitor(session, request, params)
             if visitor is None:
+                if request_id is not None:
+                    raise HTTPException(404, "web_chat_request_unavailable")
                 raise HTTPException(401, "web_chat_visitor_required")
-            offer = await feedback_offer(session, workspace, account, visitor)
+            destination = await web_chat_request_destination(session, params, visitor, request_id)
+            offer = await feedback_offer(session, workspace, account, destination)
             if offer is None or offer["resolution_id"] != body.resolution_id:
                 raise HTTPException(409, "web_chat_feedback_unavailable")
             if offer["score"] is not None:

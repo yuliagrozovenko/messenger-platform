@@ -1,4 +1,5 @@
 """Hosted visitor sessions and the normal Inbox send boundary on PostgreSQL."""
+import asyncio
 from uuid import UUID, uuid4
 
 import httpx
@@ -100,3 +101,113 @@ async def test_hosted_web_chat_is_private_idempotent_and_revocable(control_case)
         assert (await owner.post(f"/v1/accounts/{account}/restart")).status_code == 200
         assert (await b.get(new_route + "/messages")).status_code == 404
         assert (await owner.get(settings)).json() == {"publication_id": None, "version": 3, "ready": True}
+
+
+async def test_portal_requests_are_private_independent_and_revocable(control_case, monkeypatch):
+    case = control_case
+    owner = case.owner
+    created = await owner.post("/v1/accounts", json={"name": "Synthetic support portal", "connector_type": "web_chat"})
+    account = created.json()["id"]
+    prefix = f"/v1/accounts/{account}"
+    assert (await owner.post(prefix + "/start")).status_code == 200
+    settings = prefix + "/web-chat"
+    site = (await owner.put(settings, json={"enabled": True, "expected_version": 0})).json()
+    assert (await owner.put(prefix + "/web-chat-feedback", json={"enabled": True, "expected_version": 0})).status_code == 200
+    base = f"/v1/web-chat/{case.tenant}/{account}/{site['publication_id']}"
+    transport = httpx.ASGITransport(app=owner._transport.app)
+
+    def message(value):
+        return {"message_id": str(uuid4()), "text": value}
+
+    async with (
+        httpx.AsyncClient(transport=transport, base_url=ORIGIN, headers={"Origin": ORIGIN}) as a,
+        httpx.AsyncClient(transport=transport, base_url=ORIGIN, headers={"Origin": ORIGIN}) as b,
+    ):
+        assert (await a.get(base + "/requests")).json() == {
+            "title": "Synthetic support portal", "visitor": False, "items": [], "can_create": True}
+        inquiry = message("Synthetic delivery question")
+        assert (await a.post(base + "/requests", json=inquiry)).status_code == 401
+        assert (await a.post(base + "/session")).status_code == 204
+        assert (await a.post(base + "/requests", json=inquiry, headers={"Origin": "https://different.example"})).status_code == 403
+        legacy = message("Synthetic original web chat")
+        assert (await a.post(base + "/messages", json=legacy)).status_code == 201
+        legacy_id = (await a.get(base + "/requests")).json()["items"][0]["id"]
+        results = await asyncio.gather(*(a.post(base + "/requests", json=inquiry) for _ in range(2)))
+        assert results[0].status_code == results[1].status_code == 201 and results[0].json() == results[1].json()
+        first = results[0].json()["id"]
+        assert (await a.post(base + "/requests", json={**inquiry, "text": "Changed replay"})).status_code == 409
+        second = (await a.post(base + "/requests", json=message("Synthetic refund question"))).json()["id"]
+        directory = (await a.get(base + "/requests")).json()
+        assert [item["id"] for item in directory["items"]] == [second, first, legacy_id]
+        assert [item["subject"] for item in directory["items"]] == [
+            "Synthetic refund question", inquiry["text"], legacy["text"]]
+        assert (await a.get(base + "/messages")).json()["items"][0]["text"] == legacy["text"]
+        assert (await a.get(base + f"/messages?request_id={legacy_id}")).json()["status"] == "open"
+
+        request_path = base + f"/messages?request_id={first}"
+        assert (await b.get(request_path)).status_code == 404
+        assert (await b.post(base + "/session")).status_code == 204
+        assert (await b.get(base + "/requests")).json()["items"] == []
+        assert (await b.get(request_path)).status_code == 404
+        assert (await b.post(request_path, json=message("Wrong visitor"))).status_code == 404
+        assert (await b.get(base + f"/messages?request_id={legacy_id}")).status_code == 404
+
+        threads = (await owner.get(f"/v1/conversations?account_id={account}&queue=all")).json()["items"]
+        opened = next(row for row in threads if row["destination"]["id"] == first)
+        thread = f"/v1/conversations/{opened['id']}"
+        reply = "Synthetic answer from an operator"
+        response = await owner.post(thread + "/messages",
+            json={"text": reply, "expected_control_version": opened["control_version"]},
+            headers={"Idempotency-Key": "support-portal-reply"})
+        assert response.status_code == 202
+        assert [row["text"] for row in (await a.get(request_path)).json()["items"]] == [inquiry["text"]]
+        assert await Worker(case.base.engine, case.settings).process_one(case.tenant)
+        assert [row["text"] for row in (await a.get(request_path)).json()["items"]] == [inquiry["text"], reply]
+
+        closed = await owner.patch(thread + "/status",
+            json={"status": "resolved", "expected_control_version": opened["control_version"]},
+            headers={"Idempotency-Key": "support-portal-resolve"})
+        assert closed.status_code == 200
+        resolved = (await a.get(request_path)).json()
+        assert resolved["status"] == "resolved"
+        feedback = {**resolved["feedback"], "score": 5}
+        assert (await b.post(base + f"/feedback?request_id={first}", json=feedback)).status_code == 404
+        assert (await a.post(base + f"/feedback?request_id={first}", json=feedback)).status_code == 200
+        follow_up = message("Synthetic update to delivery")
+        assert (await a.post(request_path, json=follow_up)).status_code == 201
+        monkeypatch.setattr("messenger_platform_api.web_chat._MESSAGE_PAGE", 2)
+        recent = (await a.get(request_path)).json()
+        assert recent["status"] == "open" and "feedback" not in recent
+        assert [row["text"] for row in recent["items"]] == [reply, follow_up["text"]]
+        older = (await a.get(request_path + f"&before_sequence={recent['next_before_sequence']}")).json()
+        assert [row["text"] for row in older["items"]] == [inquiry["text"]] and older["next_before_sequence"] is None
+        monkeypatch.setattr("messenger_platform_api.web_chat._REQUEST_LIMIT", 2)
+        assert (await a.get(base + "/requests")).json()["can_create"] is False
+        assert (await a.post(base + "/requests", json=message("One request too many"))).status_code == 409
+        assert (await a.post(base + "/requests", json=inquiry)).json() == {"id": first}
+
+        version = (await owner.get(thread)).json()["control_version"]
+        waiting = await owner.post(thread + "/messages", json={"text": reply, "expected_control_version": version},
+            headers={"Idempotency-Key": "support-portal-expiring-session"})
+        assert waiting.status_code == 202
+        async with case.base.admin.begin() as conn:
+            await conn.execute(text(f"""
+                UPDATE {WEB_CHAT_SESSIONS} SET expires_at=clock_timestamp()
+                WHERE tenant_id=:tenant AND account_id=:account AND id=:id
+            """), {"tenant": case.tenant, "account": UUID(account), "id": UUID(legacy_id)})
+        assert (await a.get(base + "/requests")).json()["items"] == []
+        assert (await a.get(request_path)).status_code == 404
+        assert await Worker(case.base.engine, case.settings).process_one(case.tenant)
+        async with tenant_session(case.base.engine, case.tenant) as session:
+            error = await session.scalar(select(m.messages.c.error_code).where(
+                m.messages.c.id == UUID(waiting.json()["message_id"])))
+            assert error == "web_chat_visitor_unavailable"
+
+        assert (await owner.put(settings, json={"enabled": False, "expected_version": 1})).status_code == 200
+        assert (await a.get(base + "/requests")).status_code == 404
+        assert (await a.get(request_path)).status_code == 404
+        republished = (await owner.put(settings, json={"enabled": True, "expected_version": 2})).json()
+        new_base = base.rsplit("/", 1)[0] + "/" + republished["publication_id"]
+        assert (await a.post(new_base + "/session")).status_code == 204
+        assert (await a.get(new_base + "/requests")).json()["items"] == []
+        assert (await a.get(new_base + f"/messages?request_id={first}")).status_code == 404

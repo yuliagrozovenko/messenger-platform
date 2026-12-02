@@ -76,8 +76,10 @@ export default function VisitorHelp({ location }: { location: SupportLocation | 
     <header className="visitor-chat-header">
       {index?.title && <span>{index.title}</span>}
       <h1>{heading}</h1>
-      {location && <a className="visitor-support-link" href={supportPath(location, 'chat')}>
-        {t('Открыть чат', 'Open chat')}</a>}
+      {location && <nav className="visitor-support-nav" aria-label={t('Поддержка', 'Support')}>
+        <a className="visitor-support-link" href={supportPath(location, 'chat')}>{t('Открыть чат', 'Open chat')}</a>
+        <a className="visitor-support-link" href={supportPath(location, 'portal')}>{t('Мои обращения', 'My requests')}</a>
+      </nav>}
     </header>
     <div className="visitor-help-content">
       {articleId !== null && base && <a className="visitor-help-back" href={base}>{t('Все статьи', 'All articles')}</a>}
