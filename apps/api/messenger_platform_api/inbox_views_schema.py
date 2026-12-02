@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 SCHEMA = "messenger_inbox_views"
 TABLE = f"{SCHEMA}.saved_views"
 FAVORITES = f"{SCHEMA}.favorites"
+FOLLOWS = f"{SCHEMA}.conversation_follows"
 CONTACT_PROFILES = f"{SCHEMA}.contact_profiles"
 CONTACT_SEGMENTS = f"{SCHEMA}.contact_segments"
 CONTACT_CONSENTS = f"{SCHEMA}.contact_campaign_consents"
@@ -89,6 +90,10 @@ async def install(url: str, runtime_role: str) -> None:
                 await connection.exec_driver_sql(f"CREATE POLICY delete_views ON {TABLE} FOR DELETE USING ({writable})")
                 await connection.exec_driver_sql(f'GRANT USAGE ON SCHEMA {SCHEMA} TO "{runtime_role}"')
                 await connection.exec_driver_sql(f'GRANT SELECT, INSERT, DELETE ON {TABLE} TO "{runtime_role}"')
+            personal_scope = """tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+                AND account_id = NULLIF(current_setting('app.saved_view_account', true), '')::uuid
+                AND membership_id = NULLIF(current_setting('app.saved_view_member', true), '')::uuid
+                AND membership_generation = NULLIF(current_setting('app.saved_view_generation', true), '')::bigint"""
             favorites_exist = (await connection.exec_driver_sql(
                 f"SELECT to_regclass('{FAVORITES}') IS NOT NULL")).scalar_one()
             if not favorites_exist:
@@ -107,13 +112,31 @@ async def install(url: str, runtime_role: str) -> None:
                 """)
                 await connection.exec_driver_sql(f"ALTER TABLE {FAVORITES} ENABLE ROW LEVEL SECURITY")
                 await connection.exec_driver_sql(f"ALTER TABLE {FAVORITES} FORCE ROW LEVEL SECURITY")
-                scope = """tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
-                    AND account_id = NULLIF(current_setting('app.saved_view_account', true), '')::uuid
-                    AND membership_id = NULLIF(current_setting('app.saved_view_member', true), '')::uuid
-                    AND membership_generation = NULLIF(current_setting('app.saved_view_generation', true), '')::bigint"""
                 await connection.exec_driver_sql(
-                    f"CREATE POLICY personal_favorites ON {FAVORITES} USING ({scope}) WITH CHECK ({scope})")
+                    f"CREATE POLICY personal_favorites ON {FAVORITES} USING ({personal_scope}) WITH CHECK ({personal_scope})")
                 await connection.exec_driver_sql(f'GRANT SELECT, INSERT, DELETE ON {FAVORITES} TO "{runtime_role}"')
+            follows_exist = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{FOLLOWS}') IS NOT NULL")).scalar_one()
+            if not follows_exist:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {FOLLOWS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        membership_id uuid NOT NULL,
+                        membership_generation bigint NOT NULL CHECK (membership_generation > 0),
+                        conversation_id uuid NOT NULL,
+                        after_inbound_sequence bigint NOT NULL CHECK (after_inbound_sequence >= 0),
+                        PRIMARY KEY (tenant_id, account_id, membership_id, membership_generation, conversation_id),
+                        FOREIGN KEY (tenant_id, membership_id) REFERENCES public.memberships (tenant_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, account_id, conversation_id)
+                            REFERENCES public.conversations (tenant_id, account_id, id) ON DELETE CASCADE
+                    )
+                """)
+                await connection.exec_driver_sql(f"ALTER TABLE {FOLLOWS} ENABLE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(f"ALTER TABLE {FOLLOWS} FORCE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY personal_follows ON {FOLLOWS} USING ({personal_scope}) WITH CHECK ({personal_scope})")
+                await connection.exec_driver_sql(f'GRANT SELECT, INSERT, DELETE ON {FOLLOWS} TO "{runtime_role}"')
             profiles_exist = (await connection.exec_driver_sql(
                 f"SELECT to_regclass('{CONTACT_PROFILES}') IS NOT NULL")).scalar_one()
             if not profiles_exist:

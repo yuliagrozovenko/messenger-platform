@@ -279,6 +279,7 @@ def router(authenticate, send):
     from .inbox_snoozes import select_snooze, snooze_installed, snooze_view
     from .inbox_teams import select_team_assignment, team_assignment_view, teams_installed
     from .inbox_transfers import received_transfer, transfer_summary, transfers_installed
+    from .inbox_views import conversation_following, follows_installed
 
     routes = APIRouter()
 
@@ -533,6 +534,8 @@ def router(authenticate, send):
             result["routing_rules_available"] = True
         if auth.key_id is None and "inbox:manage" in auth.actions and await auto_reply_installed(auth.session):
             result["auto_reply_available"] = True
+        if auth.key_id is None and "inbox:read" in auth.actions and await follows_installed(auth.session):
+            result["follows_available"] = True
         return result
 
     @routes.get("/v1/conversations/{conversation_id}")
@@ -548,6 +551,8 @@ def router(authenticate, send):
         result = await decorate(auth, row)
         contact_id = row["primary_contact_id"]
         if auth.key_id is None and "inbox:read" in auth.actions:
+            if await follows_installed(auth.session):
+                result["following"] = await conversation_following(auth, member, row)
             link = await load_contact_link(auth, row)
             if link is not None:
                 result["contact_link"] = link

@@ -5402,7 +5402,7 @@
     "/v1/accounts/{account_id}/inbox-views": {
       "get": {
         "tags": [
-          "Inbox views and favorites"
+          "Inbox views, favorites and subscriptions"
         ],
         "summary": "List Views",
         "operationId": "list_views_v1_accounts__account_id__inbox_views_get",
@@ -5457,7 +5457,7 @@
       },
       "post": {
         "tags": [
-          "Inbox views and favorites"
+          "Inbox views, favorites and subscriptions"
         ],
         "summary": "Save View",
         "operationId": "save_view_v1_accounts__account_id__inbox_views_post",
@@ -5524,7 +5524,7 @@
     "/v1/accounts/{account_id}/inbox-views/{view_id}": {
       "delete": {
         "tags": [
-          "Inbox views and favorites"
+          "Inbox views, favorites and subscriptions"
         ],
         "summary": "Delete View",
         "operationId": "delete_view_v1_accounts__account_id__inbox_views__view_id__delete",
@@ -5586,7 +5586,7 @@
     "/v1/accounts/{account_id}/inbox-favorites": {
       "get": {
         "tags": [
-          "Inbox views and favorites"
+          "Inbox views, favorites and subscriptions"
         ],
         "summary": "List Favorites",
         "operationId": "list_favorites_v1_accounts__account_id__inbox_favorites_get",
@@ -5643,7 +5643,7 @@
     "/v1/accounts/{account_id}/inbox-favorites/{conversation_id}": {
       "put": {
         "tags": [
-          "Inbox views and favorites"
+          "Inbox views, favorites and subscriptions"
         ],
         "summary": "Favorite",
         "operationId": "favorite_v1_accounts__account_id__inbox_favorites__conversation_id__put",
@@ -5703,10 +5703,191 @@
       },
       "delete": {
         "tags": [
-          "Inbox views and favorites"
+          "Inbox views, favorites and subscriptions"
         ],
         "summary": "Unfavorite",
         "operationId": "unfavorite_v1_accounts__account_id__inbox_favorites__conversation_id__delete",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/{account_id}/inbox-follows": {
+      "get": {
+        "tags": [
+          "Inbox views, favorites and subscriptions"
+        ],
+        "summary": "List Follows",
+        "operationId": "list_follows_v1_accounts__account_id__inbox_follows_get",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationFollows"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/accounts/{account_id}/inbox-follows/{conversation_id}": {
+      "put": {
+        "tags": [
+          "Inbox views, favorites and subscriptions"
+        ],
+        "summary": "Follow",
+        "operationId": "follow_v1_accounts__account_id__inbox_follows__conversation_id__put",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Inbox views, favorites and subscriptions"
+        ],
+        "summary": "Unfollow",
+        "operationId": "unfollow_v1_accounts__account_id__inbox_follows__conversation_id__delete",
         "parameters": [
           {
             "name": "account_id",
@@ -12600,6 +12781,71 @@
         ],
         "title": "ControlRequest"
       },
+      "ConversationFollow": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "destination": {
+            "$ref": "#/components/schemas/FollowDestination"
+          },
+          "unseen": {
+            "type": "boolean",
+            "title": "Unseen"
+          },
+          "last_inbound_message_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Inbound Message Id"
+          },
+          "last_inbound_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Inbound At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "destination",
+          "unseen",
+          "last_inbound_message_id",
+          "last_inbound_at"
+        ],
+        "title": "ConversationFollow"
+      },
+      "ConversationFollows": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationFollow"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "ConversationFollows"
+      },
       "ConversationPriority": {
         "properties": {
           "conversation_id": {
@@ -13034,6 +13280,28 @@
           "expected_version"
         ],
         "title": "FirstReplyPolicyUpdate"
+      },
+      "FollowDestination": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "user"
+            ],
+            "title": "Kind"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "FollowDestination"
       },
       "FreshFactor": {
         "properties": {
