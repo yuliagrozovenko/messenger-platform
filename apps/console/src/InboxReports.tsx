@@ -48,10 +48,12 @@ function ReportTable({ heading, columns, rows, empty, note }: {
   return <section className="panel report-table" aria-label={heading}>
     <h2>{heading}</h2>
     {rows.length ? <div className="table-wrap">
-      <table>
-        <thead><tr>{columns.map(column => <th key={column} scope="col">{column}</th>)}</tr></thead>
-        <tbody>{rows.map(row => <tr key={row.id}><th scope="row">{row.name}</th>
-          {row.values.map((value, index) => <td key={columns[index + 1]}>{value}</td>)}
+      <table role="table">
+        <thead role="rowgroup"><tr role="row">{columns.map(column => <th key={column} role="columnheader" scope="col">{column}</th>)}</tr></thead>
+        <tbody role="rowgroup">{rows.map(row => <tr key={row.id} role="row"><th scope="row" role="rowheader">{row.name}</th>
+          {row.values.map((value, index) => <td key={columns[index + 1]} role="cell">
+            <span className="report-cell-label" aria-hidden="true">{columns[index + 1]}</span>{value}
+          </td>)}
         </tr>)}</tbody>
       </table>
     </div> : <p className="muted">{empty}</p>}
