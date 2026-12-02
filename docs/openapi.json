@@ -7948,6 +7948,144 @@
         }
       }
     },
+    "/v1/conversations/{conversation_id}/reply-suggestions": {
+      "post": {
+        "tags": [
+          "Inbox reply suggestions"
+        ],
+        "summary": "Suggestions",
+        "operationId": "suggestions_v1_conversations__conversation_id__reply_suggestions_post",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestionSearch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Suggestions"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/conversations/{conversation_id}/reply-suggestions/resolve": {
+      "post": {
+        "tags": [
+          "Inbox reply suggestions"
+        ],
+        "summary": "Resolve",
+        "operationId": "resolve_v1_conversations__conversation_id__reply_suggestions_resolve_post",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestionRef"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestedDraft"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/accounts/{account_id}/inbox-auto-reply": {
       "get": {
         "tags": [
@@ -13573,6 +13711,165 @@
           "status"
         ],
         "title": "StatusRequest"
+      },
+      "SuggestedDraft": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "saved_reply",
+              "article"
+            ],
+            "title": "Source"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "revision": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^\\d+(?:\\.\\d{1,6})?$",
+            "title": "Revision"
+          },
+          "body": {
+            "type": "string",
+            "title": "Body"
+          },
+          "partial": {
+            "type": "boolean",
+            "title": "Partial"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source",
+          "id",
+          "revision",
+          "body",
+          "partial"
+        ],
+        "title": "SuggestedDraft"
+      },
+      "Suggestion": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "saved_reply",
+              "article"
+            ],
+            "title": "Source"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "revision": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^\\d+(?:\\.\\d{1,6})?$",
+            "title": "Revision"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "preview": {
+            "type": "string",
+            "title": "Preview"
+          },
+          "partial": {
+            "type": "boolean",
+            "title": "Partial"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source",
+          "id",
+          "revision",
+          "title",
+          "preview",
+          "partial"
+        ],
+        "title": "Suggestion"
+      },
+      "SuggestionRef": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "saved_reply",
+              "article"
+            ],
+            "title": "Source"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "revision": {
+            "type": "string",
+            "maxLength": 32,
+            "pattern": "^\\d+(?:\\.\\d{1,6})?$",
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source",
+          "id",
+          "revision"
+        ],
+        "title": "SuggestionRef"
+      },
+      "SuggestionSearch": {
+        "properties": {
+          "query": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SuggestionSearch"
+      },
+      "Suggestions": {
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Conversation Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Suggestion"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "conversation_id",
+          "items"
+        ],
+        "title": "Suggestions"
       },
       "TeamAssignment": {
         "properties": {

@@ -81,12 +81,15 @@ class PublicHelp(BaseModel):
     items: list[PublicArticleSummary]
 
 
-async def _scope(session, account, *, editor=False):
+async def scope_articles(session, account, *, editor=False, optional=False):
     if not await session.scalar(text(f"SELECT to_regclass('{HELP_ARTICLES}') IS NOT NULL")):
+        if optional:
+            return False
         raise HTTPException(503 if editor else 404, "help_articles_unavailable")
     await session.execute(text("""
         SELECT set_config('app.help_account', :account, true), set_config('app.help_editor', :editor, true)
     """), {"account": str(account), "editor": "1" if editor else "0"})
+    return True
 
 
 async def _editor_scope(auth, request, account):
@@ -95,7 +98,7 @@ async def _editor_scope(auth, request, account):
         m.accounts.c.tenant_id == auth.tenant_id, m.accounts.c.id == account))
     if kind != "web_chat":
         raise HTTPException(404, "help_articles_unavailable")
-    await _scope(auth.session, account, editor=True)
+    await scope_articles(auth.session, account, editor=True)
     return key, member
 
 
@@ -132,7 +135,7 @@ def router(authenticate):
         async with mutation_context(auth, request, account_id, action="inbox:manage") as ctx:
             if ctx.account["connector_type"] != "web_chat":
                 raise HTTPException(404, "help_articles_unavailable")
-            await _scope(ctx.session, account_id, editor=True)
+            await scope_articles(ctx.session, account_id, editor=True)
             params = {"tenant": ctx.tenant_id, "account": account_id, "id": article_id,
                       "version": body.expected_version + 1}
             current = (await ctx.session.execute(text(f"""
@@ -181,7 +184,7 @@ def router(authenticate):
             raise HTTPException(422, "invalid_search")
         async with tenant_session(request.app.state.engine, workspace) as session:
             site = await active_web_chat_site(session, workspace, account, publication)
-            await _scope(session, account)
+            await scope_articles(session, account)
             rows = (await session.execute(text(f"""
                 SELECT id, published_title AS title, left(published_body, 220) AS preview
                 FROM {HELP_ARTICLES} WHERE {_SCOPE} AND published_at IS NOT NULL
@@ -195,7 +198,7 @@ def router(authenticate):
     async def public_article(workspace: UUID, account: UUID, publication: UUID, article_id: UUID, request: Request):
         async with tenant_session(request.app.state.engine, workspace) as session:
             await active_web_chat_site(session, workspace, account, publication)
-            await _scope(session, account)
+            await scope_articles(session, account)
             row = (await session.execute(text(f"""
                 SELECT id, published_title AS title, published_body AS body, published_at
                 FROM {HELP_ARTICLES} WHERE {_SCOPE} AND id=:id AND published_at IS NOT NULL
