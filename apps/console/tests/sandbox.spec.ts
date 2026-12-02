@@ -101,20 +101,21 @@ async function syntheticBackend(page: Page) {
 }
 
 async function login(page: Page, key = ALPHA) {
+  await page.getByRole('button', { name: 'API key', exact: true }).click();
   await page.getByLabel('Ключ API тестового пространства', { exact: true }).fill(key);
-  await page.getByRole('button', { name: 'Открыть пространство →', exact: true }).click();
+  await page.getByRole('button', { name: 'Открыть пространство', exact: true }).click();
   await expect(page.getByText(key === ALPHA ? ALPHA_MARKER : BETA_MARKER, { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '↻ Обновить', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Обновить', exact: true })).toBeEnabled();
 }
 
 test('synthetic login, send and history render; saves reviewed screenshot', async ({ page }) => {
   const backend = await syntheticBackend(page);
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Проверка сообщений', exact: true })).toBeVisible();
   await login(page);
+  await expect(page.getByRole('heading', { name: 'Проверка сообщений', exact: true })).toBeVisible();
   await expect(page.getByLabel(/^Текст сообщения/)).toHaveAttribute('maxlength', '4000');
   await page.getByLabel(/^Текст сообщения/).fill('Тестовое сообщение для локальной проверки');
-  await page.getByRole('button', { name: 'Отправить в симулятор ↗', exact: true }).click();
+  await page.getByRole('button', { name: 'Отправить в симулятор', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Сообщение сохранено и принято в обработку');
   await expect(page.getByRole('cell').filter({ hasText: 'Тестовое сообщение для локальной проверки' })).toBeVisible();
   expect(backend.submissions).toHaveLength(1);
@@ -134,7 +135,7 @@ test('ambiguous HTTP result retries the exact stored request and idempotency key
   await login(page);
   backend.abortNextSend = true;
   await page.getByLabel(/^Текст сообщения/).fill('SYNTHETIC LOST RESPONSE');
-  await page.getByRole('button', { name: 'Отправить в симулятор ↗', exact: true }).click();
+  await page.getByRole('button', { name: 'Отправить в симулятор', exact: true }).click();
   await expect(page.getByRole('alert')).toBeVisible();
   await page.getByRole('button', { name: 'Повторить тот же запрос', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Сообщение сохранено');
@@ -148,7 +149,7 @@ test('late Alpha response cannot reveal Alpha data after logout and Beta login',
   await page.goto('/');
   await login(page);
   backend.delayAlpha = true;
-  await page.getByRole('button', { name: '↻ Обновить', exact: true }).click();
+  await page.getByRole('button', { name: 'Обновить', exact: true }).click();
   await expect.poll(() => backend.held.length).toBeGreaterThan(0);
   await page.getByRole('button', { name: 'Выйти', exact: true }).click();
   await login(page, BETA);

@@ -25,7 +25,7 @@ test('real finite trial enforces slots, preserves a deallocated transcript and p
     await page.goto(`/?workspace=${workspace}&view=billing`);
     await expect(page.getByRole('heading', { name: 'Подписка и лимиты', exact: true })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Состояние подписки', exact: true })).toContainText(initial.id);
-    await expect(page.getByRole('region', { name: 'Подписка и лимиты', exact: true })).toContainText(catalog.payment_available ? 'Реальные деньги не списываются.' : 'Оплата и счета пока недоступны.');
+    await expect(page.getByRole('region', { name: 'Подписка и лимиты', exact: true })).toContainText(catalog.payment_available ? 'Реальные деньги не списываются.' : 'Новые счета и денежные действия отключены');
     await expect(page.locator('.billing-allocation').filter({ has: page.getByRole('heading', { name: 'Аккаунты', exact: true }) })).toContainText('0 / 2');
     expect(new URL(page.url()).searchParams.get('account')).toBeNull();
     expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0]);

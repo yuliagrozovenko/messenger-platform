@@ -3,18 +3,35 @@ import QRCode from 'qrcode';
 import AccessManagement from './AccessManagement';
 import InvitationManagement from './InvitationManagement';
 import WebhookManagement from './WebhookManagement';
-import { readWorkspaceLocation, saveWorkspaceLocation, type WorkspaceView } from './sessionLocation';
+import TeamManagement from './TeamManagement';
+import { Icon } from './ConsoleShell';
+import { canViewReports, readWorkspaceLocation, saveWorkspaceLocation, type ConsoleView, type WorkspaceView } from './sessionLocation';
 
 export type MfaReplacement={id:string;expires_at:string};
-export type UserSession={workspaceId:string;csrf:string;email:string;userId?:string;role?:string;locale?:string;timezone?:string;consoleView?:'messages'|'inbox'|'billing';accountId?:string;sessionId?:string;mfaVerified?:boolean;mfaEnrolled?:boolean;mfaEnrollmentExpiresAt?:string|null;authenticationMethod?:string;recoveryCodesRemaining?:number;recoveryReplacementExpiresAt?:string|null;mfaReplacement?:MfaReplacement|null};
+export type UserSession={workspaceId:string;workspaceName?:string;csrf:string;email:string;userId?:string;role?:string;locale?:string;timezone?:string;consoleView?:ConsoleView;accountId?:string;sessionId?:string;mfaVerified?:boolean;mfaEnrolled?:boolean;mfaEnrollmentExpiresAt?:string|null;authenticationMethod?:string;recoveryCodesRemaining?:number;recoveryReplacementExpiresAt?:string|null;mfaReplacement?:MfaReplacement|null};
 type IdentityStatus={id?:string;locale?:string;timezone?:string;mfa_verified:boolean;mfa_enrolled?:boolean;mfa_enrollment_expires_at?:string|null;session_id?:string;authentication_method?:string;recovery_codes_remaining?:number;recovery_replacement_expires_at?:string|null;mfa_replacement?:MfaReplacement|null};
 type Workspace={id:string;name:string;region:string;role:string};
 type Account={id:string;name:string;connector_type:string;status:string};
+type LocalConnector = 'simulator' | 'web_chat' | 'telegram_bot_api';
 type Scope = { session: number; workspace: number };
+type SimulatorOperation = 'start' | 'stop' | 'restart';
 class ContextChanged extends Error {}
 class IdentityFailure extends Error { constructor(message:string,readonly uncertain=false){super(message)} }
 
-export default function IdentityPanel({lang,onOpen,initialSession,onSignedOut,onSessionRenewed,restoreView='access'}:{lang:'ru'|'en';onOpen:(session:UserSession)=>void;initialSession?:UserSession;onSignedOut?:()=>void;onSessionRenewed?:(csrf:string,sessionId?:string,status?:Partial<UserSession>)=>void;restoreView?:WorkspaceView}) {
+export type WorkspaceContext = Pick<UserSession, 'workspaceId' | 'workspaceName' | 'accountId' | 'role'>;
+
+type Props = {
+  lang: 'ru' | 'en';
+  onOpen: (session: UserSession) => void;
+  onAuthenticated: (session: UserSession) => void;
+  onWorkspaceChange: (workspace: WorkspaceContext) => void;
+  initialSession?: UserSession;
+  onSignedOut: () => void;
+  onSessionRenewed: (csrf: string, sessionId?: string, status?: Partial<UserSession>) => void;
+  restoreView?: WorkspaceView;
+};
+
+export default function IdentityPanel({lang,onOpen,onAuthenticated,onWorkspaceChange,initialSession,onSignedOut,onSessionRenewed,restoreView='access'}: Props) {
   const t=(ru:string,en:string)=>lang==='ru'?ru:en;
   const [mode,setMode]=useState<'login'|'register'|'verify'|'reset'|'reset-complete'>('login');
   const [email,setEmail]=useState(initialSession?.email??'');const [password,setPassword]=useState('');const [otp,setOtp]=useState('');
@@ -38,8 +55,13 @@ export default function IdentityPanel({lang,onOpen,initialSession,onSignedOut,on
   const userLocale=useRef(initialSession?.locale),userTimezone=useRef(initialSession?.timezone);
   const [workspaces,setWorkspaces]=useState<Workspace[]>([]);const [workspace,setWorkspace]=useState('');const [workspaceName,setWorkspaceName]=useState('');
   const [accounts,setAccounts]=useState<Account[]>([]);const [accountName,setAccountName]=useState('');const [account,setAccount]=useState('');
+  const [telegramTestAvailable,setTelegramTestAvailable]=useState(false);
+  const [teamOpen,setTeamOpen]=useState(false);
+  const [simulatorConfirmation,setSimulatorConfirmation]=useState<SimulatorOperation|null>(null);
+  const [unknownSimulator,setUnknownSimulator]=useState('');
   const [keyLabel,setKeyLabel]=useState('Integration');const [keySecret,setKeySecret]=useState('');
   const [keyRevision,setKeyRevision]=useState(0);
+  const simulatorCreation=useRef<{name:string;id:string;connector:LocalConnector}|null>(null);
   const workspaceVersion=useRef(0);
   const sessionVersion=useRef(0);
   const operationVersion=useRef(0);
@@ -61,12 +83,12 @@ export default function IdentityPanel({lang,onOpen,initialSession,onSignedOut,on
   useEffect(()=>{setError('');setNotice('')},[lang]);
   const captureScope=():Scope=>({session:sessionVersion.current,workspace:workspaceVersion.current});
   function assertScope(scope:Scope){if(!mounted.current||scope.session!==sessionVersion.current||scope.workspace!==workspaceVersion.current)throw new ContextChanged('context_changed')}
-  async function api(path:string,method='GET',body?:unknown,context=workspace,csrfOverride=csrf) {
+  async function api(path:string,method='GET',body?:unknown,context=workspace,csrfOverride=csrf,headers?:Record<string,string>) {
     // Fence UI consumption only: an ignored POST may have committed; never retry it automatically.
     const scope=captureScope();
     let response:Response;
     try{response=await fetch(path,{method,credentials:'same-origin',cache:'no-store',
-      headers:{'Content-Type':'application/json',...(csrfOverride?{'X-CSRF-Token':csrfOverride}:{}),...(context?{'X-Workspace-ID':context}:{})},
+      headers:{'Content-Type':'application/json',...(csrfOverride?{'X-CSRF-Token':csrfOverride}:{}),...(context?{'X-Workspace-ID':context}:{}),...headers},
       ...(body===undefined?{}:{body:JSON.stringify(body)})})}catch{assertScope(scope);throw new IdentityFailure(t('Нет подтверждённого ответа сервера.','No confirmed server response.'),true)}
     assertScope(scope);
     let data;try{data=response.status===204?{}:await response.json()}catch{assertScope(scope);throw new IdentityFailure(t('Не удалось прочитать ответ сервера.','Could not read the server response.'),true)}
@@ -85,31 +107,39 @@ export default function IdentityPanel({lang,onOpen,initialSession,onSignedOut,on
   async function loadWorkspaces(){const rows:Workspace[]=(await api('/v1/workspaces')).items;setWorkspaces(rows);return rows}
   async function chooseWorkspace(id:string,choices=workspaces,preferredAccount='',loadAccounts=true){
     const selected=choices.find(item=>item.id===id);const next=selected?id:'';
-    const version=++workspaceVersion.current;setWorkspace(next);setAccounts([]);setAccount('');setKeySecret('');clearRecoverySecrets();
+    const version=++workspaceVersion.current;if(next!==workspace){setTeamOpen(false);simulatorCreation.current=null;}setSimulatorConfirmation(null);setWorkspace(next);setAccounts([]);setTelegramTestAvailable(false);setAccount('');setKeySecret('');clearRecoverySecrets();
+    const context = { workspaceId: next, workspaceName: selected?.name, role: selected?.role };
+    onWorkspaceChange({ ...context, accountId: '' });
     saveWorkspaceLocation(next);
     if(id&&!selected)setNotice(t('Пространство из ссылки недоступно. Выберите доступное пространство.','The linked workspace is unavailable. Select an accessible workspace.'));
     if(loadAccounts&&next&&selected?.role!=='billing_viewer'&&(selected?.role!=='owner'||mfaVerified.current)){
-      const rows:Account[]=(await api('/v1/accounts','GET',undefined,next)).items;if(version!==workspaceVersion.current)return '';
+      const data=await api('/v1/accounts','GET',undefined,next);if(version!==workspaceVersion.current)return '';
+      const rows:Account[]=data.items;setTelegramTestAvailable(data.telegram_test_available===true);
       const chosen=rows.some(item=>item.id===preferredAccount)?preferredAccount:rows[0]?.id??'';
-      setAccounts(rows);setAccount(chosen);saveWorkspaceLocation(next,chosen);return chosen;
+      setAccounts(rows);setUnknownSimulator('');setAccount(chosen);onWorkspaceChange({...context, accountId: chosen});
+      saveWorkspaceLocation(next,chosen);return chosen;
     }
     return '';
   }
-  function clearIdentity(){sessionVersion.current++;workspaceVersion.current++;operationVersion.current++;busyRef.current=false;sessionId.current='';userId.current='';userLocale.current=undefined;userTimezone.current=undefined;mfaVerified.current=false;saveWorkspaceLocation();setBusy(false);setLogged(false);setCsrf('');setPassword('');setOtp('');setVerification('');setResetToken('');setQr('');setMfa(false);setMfaEnrolled(false);setMfaPending(null);setWorkspace('');setWorkspaces([]);setAccounts([]);setAccount('');setKeySecret('');setMode('login');setLoginFactor('otp');clearRecoverySecrets();setReplacement(null);setRecoveryWindow(null);setRecoveryRemaining(null);setAuthenticationMethod('password');onSignedOut?.()}
+  function clearIdentity(){simulatorCreation.current=null;sessionVersion.current++;workspaceVersion.current++;operationVersion.current++;busyRef.current=false;sessionId.current='';userId.current='';userLocale.current=undefined;userTimezone.current=undefined;mfaVerified.current=false;saveWorkspaceLocation();setBusy(false);setLogged(false);setCsrf('');setPassword('');setOtp('');setVerification('');setResetToken('');setQr('');setMfa(false);setMfaEnrolled(false);setMfaPending(null);setWorkspace('');setWorkspaces([]);setAccounts([]);setTelegramTestAvailable(false);setAccount('');setSimulatorConfirmation(null);setUnknownSimulator('');setKeySecret('');setMode('login');setLoginFactor('otp');clearRecoverySecrets();setReplacement(null);setRecoveryWindow(null);setRecoveryRemaining(null);setAuthenticationMethod('password');onSignedOut()}
   useEffect(()=>{mounted.current=true;if(initialSession)void perform(async()=>{
     const me=await api('/v1/auth/me');
     if(initialSession.sessionId&&me.session_id!==initialSession.sessionId){clearIdentity();setNotice(t('Сессия изменилась. Войдите снова.','The session changed. Sign in again.'));return}
     applyIdentityStatus(me);const rows=await loadWorkspaces();
     const selected=rows.find(item=>item.id===initialSession.workspaceId);
     const chosen=await chooseWorkspace(initialSession.workspaceId,rows,initialSession.accountId,restoreView!=='billing');
+    if(restoreView==='reports'&&selected&&canViewReports(selected.role,mfaVerified.current)){
+      onOpen({...initialSession,workspaceId:selected.id,workspaceName:selected.name,accountId:chosen,role:selected.role,consoleView:'reports',...statusProps(me)});
+      return;
+    }
     if(restoreView==='billing'&&selected&&['owner','admin','billing_viewer'].includes(selected.role)&&(selected.role!=='owner'||mfaVerified.current)){
       saveWorkspaceLocation(selected.id,'','billing');
-      onOpen({...initialSession,workspaceId:selected.id,accountId:'',role:selected.role,consoleView:'billing',...statusProps(me)});
+      onOpen({...initialSession,workspaceId:selected.id,workspaceName:selected.name,accountId:'',role:selected.role,consoleView:'billing',...statusProps(me)});
       return;
     }
     if((restoreView==='messages'||restoreView==='inbox')&&chosen&&selected&&['owner','admin','supervisor','operator'].includes(selected.role)){
       saveWorkspaceLocation(selected.id,chosen,restoreView);
-      onOpen({...initialSession,workspaceId:selected.id,accountId:chosen,role:selected.role,consoleView:restoreView,...statusProps(me)});
+      onOpen({...initialSession,workspaceId:selected.id,workspaceName:selected.name,accountId:chosen,role:selected.role,consoleView:restoreView,...statusProps(me)});
     }
   });return()=>{mounted.current=false;busyRef.current=false;sessionVersion.current++;workspaceVersion.current++;operationVersion.current++}},[]);
   async function importMail(file:File,purpose:'verify_email'|'reset_password'){
@@ -127,6 +157,47 @@ export default function IdentityPanel({lang,onOpen,initialSession,onSignedOut,on
   const canUseMessages=workspaceAccessible&&['owner','admin','supervisor','operator'].includes(selectedRole??'');
   const canUseBilling=workspaceAccessible&&['owner','admin','billing_viewer'].includes(selectedRole??'');
   const canCreateAccounts=workspaceAccessible&&['owner','admin'].includes(selectedRole??'');
+  const currentWorkspace = workspaces.find(item => item.id === workspace);
+  const localAccount = accounts.find(item => item.id === account && ['simulator', 'web_chat', 'telegram_bot_api'].includes(item.connector_type));
+  const simulatorActions: Record<SimulatorOperation, string> = {
+    start: t('Запустить','Start'),
+    stop: t('Остановить','Stop'),
+    restart: t('Перезапустить','Restart'),
+  };
+  async function changeLocalAccount(id: string, operation: SimulatorOperation, connector = localAccount?.connector_type ?? 'simulator') {
+    const expected = operation === 'stop' ? 'disconnected' : 'connected';
+    try {
+      const result = await api(`/v1/accounts/${id}/${operation}`,'POST');
+      if (result?.account_id !== id || result.status !== expected || (connector === 'web_chat' ? typeof result.synthetic !== 'boolean' : result.synthetic !== true)) {
+        throw new IdentityFailure(t('Сервер не подтвердил состояние аккаунта.','The server did not confirm the account state.'), true);
+      }
+    } catch (failure) {
+      if (failure instanceof IdentityFailure && failure.uncertain) {
+        setUnknownSimulator(id);
+        throw new IdentityFailure(t('Результат неизвестен. Обновите список аккаунтов перед повтором действия.','The outcome is unknown. Refresh the account list before repeating the action.'));
+      }
+      throw failure;
+    }
+    setAccounts(rows => rows.map(item => item.id === id ? { ...item, status: expected } : item));
+    setNotice(t('Состояние аккаунта обновлено.','Account state updated.'));
+  }
+  async function createLocalAccount(connector:LocalConnector) {
+    const name=accountName.trim();
+    if (!name) throw new IdentityFailure(t('Введите название аккаунта.','Enter an account name.'));
+    const previous=simulatorCreation.current;
+    const operation=previous?.name===name&&previous.connector===connector?previous:{name,connector,id:crypto.randomUUID()};
+    simulatorCreation.current=operation;
+    const created = await api('/v1/accounts','POST',{name,connector_type:connector},workspace,csrf,
+      {'Idempotency-Key':operation.id});
+    if (typeof created?.id !== 'string' || created.connector_type !== connector) {
+      throw new IdentityFailure(t('Сервер не подтвердил создание аккаунта.','The server did not confirm account creation.'),true);
+    }
+    simulatorCreation.current=null;
+    setAccountName('');
+    await chooseWorkspace(workspace,workspaces,created.id);
+    // Create and start are separate operations. The account stays visible if startup fails.
+    await changeLocalAccount(created.id,'start',connector);
+  }
   async function enrollMfa(){const scope=captureScope();const data=await api('/v1/auth/mfa/enroll','POST');const image=await QRCode.toDataURL(data.provisioning_uri,{width:220,margin:2});assertScope(scope);setMfaPending(new Date(Date.now()+(data.expires_in??300)*1000).toISOString());setQr(image)}
   async function createIntegrationKey(){
     setKeySecret('');
@@ -139,10 +210,16 @@ export default function IdentityPanel({lang,onOpen,initialSession,onSignedOut,on
     if(mode==='verify') {await api('/v1/auth/verify-email','POST',{token:verification});setVerification('');setMode('login');setNotice(t('Email подтверждён. Войдите с паролем.','Email verified. Sign in with your password.'));return}
     if(mode==='reset') {await api('/v1/auth/password-reset','POST',{email});setMode('reset-complete');setPassword('');setNotice(t('Если аккаунт существует, инструкция появится в локальной почте после обработки.','If the account exists, a reset instruction will appear in local mail after processing.'));return}
     if(mode==='reset-complete'){await api('/v1/auth/password-reset/complete','POST',{token:resetToken,password});clearIdentity();setNotice(t('Пароль изменён. Все прежние сессии завершены. Войдите снова.','Password changed. All previous sessions were revoked. Sign in again.'));return}
-    const data=await api('/v1/auth/login','POST',{email,password,...(loginFactor==='recovery'?{recovery_code:recoveryCode}:otp?{otp}:{})});sessionVersion.current++;setCsrf(data.csrf_token);applyIdentityStatus(data);setPassword('');setOtp('');setRecoveryCode('');setLogged(true);const rows=await loadWorkspaces();const location=readWorkspaceLocation();if(location.workspaceId)await chooseWorkspace(location.workspaceId,rows,location.accountId);
+    const data=await api('/v1/auth/login','POST',{email,password,...(loginFactor==='recovery'?{recovery_code:recoveryCode}:otp?{otp}:{})});
+    if (typeof data.csrf_token !== 'string' || !data.csrf_token) {
+      throw new IdentityFailure(t('Сервер не подтвердил вход.','The server did not confirm sign-in.'), true);
+    }
+    const location=readWorkspaceLocation();
+    onAuthenticated({workspaceId:location.workspaceId,accountId:location.accountId,csrf:data.csrf_token,
+      email,sessionId:data.session_id,...statusProps(data)});
   }
   function statusProps(data:IdentityStatus):Partial<UserSession>{return {...(data.id?{userId:data.id}:{}),...(typeof data.locale==='string'?{locale:data.locale}:{}),...(typeof data.timezone==='string'?{timezone:data.timezone}:{}),mfaVerified:data.mfa_verified,mfaEnrolled:data.mfa_enrolled??data.mfa_verified,mfaEnrollmentExpiresAt:data.mfa_enrollment_expires_at??null,authenticationMethod:data.authentication_method,recoveryCodesRemaining:data.recovery_codes_remaining,recoveryReplacementExpiresAt:data.recovery_replacement_expires_at??null,mfaReplacement:data.mfa_replacement??null}}
-  function renewSession(data:IdentityStatus&{csrf_token:string}){sessionVersion.current++;clearRecoverySecrets();setCsrf(data.csrf_token);applyIdentityStatus(data);onSessionRenewed?.(data.csrf_token,data.session_id,statusProps(data));setQr('');setOtp('')}
+  function renewSession(data:IdentityStatus&{csrf_token:string}){sessionVersion.current++;clearRecoverySecrets();setCsrf(data.csrf_token);applyIdentityStatus(data);onSessionRenewed(data.csrf_token,data.session_id,statusProps(data));setQr('');setOtp('')}
   async function mfaMutation(path:string,body:unknown){
     try{return await api(path,'POST',body,'')}
     catch(cause){if(cause instanceof IdentityFailure&&cause.uncertain)throw new IdentityFailure(t('Результат изменения MFA неизвестен. Обновите страницу, чтобы проверить сессию, прежде чем повторять изменение. Одноразовые коды из потерянного ответа восстановить нельзя.','The MFA change outcome is unknown. Reload to check your session before repeating the change. One-time codes from a lost response cannot be recovered.'));throw cause}
@@ -181,8 +258,11 @@ export default function IdentityPanel({lang,onOpen,initialSession,onSignedOut,on
   }
   async function cancelReplacement(){if(!replacement)return;await mfaMutation('/v1/auth/mfa/replacement/cancel',{replacement_id:replacement.id});setReplacement(null);setReplacementQr('');setReplacementOtp('');setNotice(t('Замена отменена. Прежний аутентификатор продолжает работать.','Replacement cancelled. The previous authenticator remains active.'))}
   async function copyRecoveryCodes(){const scope=captureScope();await navigator.clipboard.writeText(recoveryCodes.join('\n'));assertScope(scope);setNotice(t('Резервные коды скопированы. Сохраните их в безопасном месте.','Recovery codes copied. Store them in a safe place.'))}
-  function openConsole(view:'messages'|'inbox'|'billing'='messages'){saveWorkspaceLocation(workspace,account,view);onOpen({workspaceId:workspace,accountId:account,csrf,email,userId:userId.current,role:selectedRole,locale:userLocale.current,timezone:userTimezone.current,consoleView:view,sessionId:sessionId.current,mfaVerified:mfa,mfaEnrolled,mfaEnrollmentExpiresAt:mfaPending,authenticationMethod,recoveryCodesRemaining:recoveryRemaining??undefined,recoveryReplacementExpiresAt:recoveryWindow,mfaReplacement:replacement})}
-  return <section className="panel identity-panel"><div className="panel-title"><h2>{t('Пользователь и рабочие пространства','User & workspaces')}</h2><span className="pill">LOCAL</span></div>
+  function openConsole(view:'messages'|'inbox'|'billing'='messages'){saveWorkspaceLocation(workspace,account,view);onOpen({workspaceId:workspace,workspaceName:currentWorkspace?.name,accountId:account,csrf,email,userId:userId.current,role:selectedRole,locale:userLocale.current,timezone:userTimezone.current,consoleView:view,sessionId:sessionId.current,mfaVerified:mfa,mfaEnrolled,mfaEnrollmentExpiresAt:mfaPending,authenticationMethod,recoveryCodesRemaining:recoveryRemaining??undefined,recoveryReplacementExpiresAt:recoveryWindow,mfaReplacement:replacement})}
+  return <section className={logged ? 'panel identity-panel identity-workspace' : 'panel identity-panel'}>
+    <div className="panel-title">
+      {logged ? <h1>{t('Управление пространством','Workspace settings')}</h1> : <h2>{t('Вход в кабинет','Sign in to your workspace')}</h2>}
+    </div>
     <div className="identity-content">{!logged?<>
       <div className="identity-tabs">{(['login','register','verify','reset'] as const).map((item,index)=><button key={item} disabled={busy} className={mode===item||(item==='reset'&&mode==='reset-complete')?'selected':''} onClick={()=>{setMode(item);setPassword('');setOtp('');setRecoveryCode('');setLoginFactor('otp');setVerification('');setResetToken('');setError('');setNotice('')}}>{[t('Вход','Sign in'),t('Регистрация','Register'),t('Проверка email','Verify email'),t('Сброс пароля','Reset password')][index]}</button>)}</div>
       <p className="muted small">{t('Локальная разработка: письма остаются на этом компьютере. Реальные каналы и платежи отключены.','Local development: mail stays on this computer. Real channels and payments are disabled.')}</p>
@@ -196,7 +276,36 @@ export default function IdentityPanel({lang,onOpen,initialSession,onSignedOut,on
         {mode==='reset'&&<button className="quiet" disabled={busy} type="button" onClick={()=>{setMode('reset-complete');setPassword('')}}>{t('У меня уже есть код сброса','I already have a reset token')}</button>}
       </form>
     </>:<>
-      <div className="identity-user"><span className="avatar">{email[0]?.toUpperCase()}</span><div>{email}<small>{mfa?t('MFA подтверждена','MFA verified'):t('Для владельца требуется MFA','Workspace owners require MFA')}</small></div><button className="quiet" disabled={busy} onClick={()=>void perform(async()=>{await api('/v1/auth/logout','POST');clearIdentity()})}>{t('Выйти из аккаунта','Sign out of account')}</button></div>
+      <nav className="identity-shortcuts" aria-label={t('Настройки кабинета','Settings navigation')}>
+        <a href="#workspace-settings"><Icon name="team"/>{t('Пространство','Workspace')}</a>
+        <a href="#personal-security"><Icon name="shield"/>{t('Безопасность','Security')}</a>
+        {workspace&&canCreateAccounts&&<a href="#workspace-team"><Icon name="team"/>{t('Команда','Team')}</a>}
+        {workspace&&account&&canManageKeys&&<a href="#workspace-integrations"><Icon name="access"/>{t('Интеграции','Integrations')}</a>}
+      </nav>
+      <div className="identity-grid identity-settings-grid" id="workspace-settings" aria-label={t('Настройки пространства','Workspace settings')}><section className="identity-settings-card"><h3>{t('Рабочие пространства','Workspaces')}</h3><label>{t('Выбрать пространство','Select workspace')}<select disabled={busy} value={workspace} onChange={event=>void perform(()=>chooseWorkspace(event.target.value))}><option value="">{t('Выберите…','Select…')}</option>{workspaces.map(w=><option key={w.id} value={w.id}>{w.name} · {w.role}</option>)}</select></label><form onSubmit={event=>{event.preventDefault();void perform(async()=>{const data=await api('/v1/workspaces','POST',{name:workspaceName,region:'local'});setWorkspaceName('');const rows=await loadWorkspaces();await chooseWorkspace(data.id,rows)})}}><label>{t('Новое пространство','New workspace')}<input required maxLength={100} value={workspaceName} onChange={event=>setWorkspaceName(event.target.value)} placeholder={t('Название команды','Team name')}/></label><button className="secondary" disabled={busy||!mfa}>{t('Создать в локальном регионе','Create in local region')}</button></form></section>
+      {workspace&&workspaceAccessible&&selectedRole!=='billing_viewer'&&<section className="identity-settings-card"><h3>{t('Аккаунты каналов','Channel accounts')}</h3><label>{t('Аккаунт','Account')}<select disabled={busy} value={account} onChange={event=>{setAccount(event.target.value);setSimulatorConfirmation(null);setKeySecret('');clearRecoverySecrets();onWorkspaceChange({workspaceId:workspace,workspaceName:currentWorkspace?.name,role:selectedRole,accountId:event.target.value});saveWorkspaceLocation(workspace,event.target.value)}}><option value="">{t('Выберите…','Select…')}</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.name} · {a.status}</option>)}</select></label>{canCreateAccounts&&<form onSubmit={event=>{event.preventDefault();const button=(event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement|null;void perform(()=>createLocalAccount(button?.value==='web_chat'||button?.value==='telegram_bot_api'?button.value:'simulator'))}}><label>{t('Новый аккаунт','New account')}<input required maxLength={100} value={accountName} onChange={event=>setAccountName(event.target.value)} placeholder={t('Название аккаунта','Account name')}/></label><div className="simulator-actions"><button className="secondary" type="submit" value="simulator" disabled={busy}>{t('Добавить симулятор','Add simulator')}</button><button className="secondary" type="submit" value="web_chat" disabled={busy}>{t('Добавить веб-чат','Add web chat')}</button>{telegramTestAvailable&&<button className="secondary" type="submit" value="telegram_bot_api" disabled={busy}>{t('Добавить тестовый Telegram','Add test Telegram')}</button>}</div></form>}{canCreateAccounts&&localAccount&&['created','connected','disconnected'].includes(localAccount.status)&&<div className="simulator-controls">
+        {localAccount.connector_type==='telegram_bot_api'&&<p>{t('Telegram Bot · Тестовый канал','Telegram Bot · Test channel')}</p>}
+        <p><strong>{t('Состояние','Status')}</strong> <span className="state">{localAccount.status==='connected'?t('Подключён','Connected'):localAccount.status==='created'?t('Создан','Created'):t('Остановлен','Stopped')}</span></p>
+        <div className="simulator-actions">
+          {localAccount.status==='connected'
+            ? <><button className="secondary" type="button" disabled={busy||unknownSimulator===localAccount.id} onClick={()=>setSimulatorConfirmation('stop')}>{simulatorActions.stop}</button>
+              <button className="secondary" type="button" disabled={busy||unknownSimulator===localAccount.id} onClick={()=>setSimulatorConfirmation('restart')}>{simulatorActions.restart}</button></>
+            : <button className="secondary" type="button" disabled={busy||unknownSimulator===localAccount.id}
+                onClick={()=>void perform(()=>changeLocalAccount(localAccount.id,'start'))}>{simulatorActions.start}</button>}
+          <button className="quiet" type="button" disabled={busy} onClick={()=>void perform(()=>chooseWorkspace(workspace,workspaces,account))}>{t('Обновить аккаунты','Refresh accounts')}</button>
+        </div>
+        {simulatorConfirmation&&<div className="simulator-confirmation" role="group" aria-label={t('Подтверждение действия','Confirm action')}>
+          <p>{simulatorActions[simulatorConfirmation]} «{localAccount.name}»?</p>
+          <div className="simulator-actions">
+            <button className="primary" type="button" disabled={busy} onClick={()=>{
+              setSimulatorConfirmation(null);void perform(()=>changeLocalAccount(localAccount.id,simulatorConfirmation));
+            }}>{t('Подтвердить действие','Confirm action')}</button>
+            <button className="secondary" type="button" onClick={()=>setSimulatorConfirmation(null)}>{t('Отмена','Cancel')}</button>
+          </div>
+        </div>}
+      </div>}</section>}
+      </div>
+      <div className="identity-user" id="personal-security"><span className="avatar">{email[0]?.toUpperCase()}</span><div>{email}<small>{mfa?t('MFA подтверждена','MFA verified'):t('Для владельца требуется MFA','Workspace owners require MFA')}</small></div><button className="quiet" disabled={busy} onClick={()=>void perform(async()=>{await api('/v1/auth/logout','POST');clearIdentity()})}>{t('Выйти из аккаунта','Sign out of account')}</button></div>
       {!mfa&&<div className="mfa-card"><h3>{t('Защитите аккаунт владельца','Protect the owner account')}</h3>
         {mfaEnrolled?<><p>{t('MFA уже настроена, но текущая сессия её не подтверждает. Войдите снова с кодом аутентификатора.','MFA is enrolled but not verified for this session. Sign in again with your authenticator code.')}</p><button className="secondary" disabled={busy} onClick={()=>void perform(async()=>{await api('/v1/auth/logout','POST');clearIdentity();setNotice(t('Войдите снова с кодом аутентификатора.','Sign in again with your authenticator code.'))})}>{t('Перейти к повторному входу','Sign in again')}</button></>:<>
           <p>{t('Добавьте аккаунт в приложение аутентификации и подтвердите шестизначным кодом.','Add the account to your authenticator and confirm with a six-digit code.')}</p>
@@ -232,14 +341,19 @@ export default function IdentityPanel({lang,onOpen,initialSession,onSignedOut,on
           <button className="quiet" disabled={busy} onClick={()=>void perform(refreshMfaStatus)}>{t('Обновить состояние MFA','Refresh MFA state')}</button><button className="quiet" disabled={busy} onClick={()=>void perform(cancelReplacement)}>{t('Отменить замену аутентификатора','Cancel authenticator replacement')}</button>
         </div>}
       </section>}
-      <div className="identity-grid"><section><h3>{t('Рабочие пространства','Workspaces')}</h3><label>{t('Выбрать пространство','Select workspace')}<select disabled={busy} value={workspace} onChange={event=>void perform(()=>chooseWorkspace(event.target.value))}><option value="">{t('Выберите…','Select…')}</option>{workspaces.map(w=><option key={w.id} value={w.id}>{w.name} · {w.role}</option>)}</select></label><form onSubmit={event=>{event.preventDefault();void perform(async()=>{const data=await api('/v1/workspaces','POST',{name:workspaceName,region:'local'});setWorkspaceName('');const rows=await loadWorkspaces();await chooseWorkspace(data.id,rows)})}}><label>{t('Новое пространство','New workspace')}<input required maxLength={100} value={workspaceName} onChange={event=>setWorkspaceName(event.target.value)} placeholder={t('Название команды','Team name')}/></label><button className="secondary" disabled={busy||!mfa}>{t('Создать в локальном регионе','Create in local region')}</button></form></section>
-      {workspace&&workspaceAccessible&&selectedRole!=='billing_viewer'&&<section><h3>{t('Тестовые аккаунты','Test accounts')}</h3><label>{t('Аккаунт','Account')}<select disabled={busy} value={account} onChange={event=>{setAccount(event.target.value);setKeySecret('');clearRecoverySecrets();saveWorkspaceLocation(workspace,event.target.value)}}><option value="">{t('Выберите…','Select…')}</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.name} · {a.status}</option>)}</select></label>{canCreateAccounts&&<form onSubmit={event=>{event.preventDefault();void perform(async()=>{const created=await api('/v1/accounts','POST',{name:accountName,connector_type:'simulator'});await api(`/v1/accounts/${created.id}/start`,'POST');setAccountName('');await chooseWorkspace(workspace,workspaces,created.id)})}}><label>{t('Новый симулятор','New simulator')}<input required maxLength={100} value={accountName} onChange={event=>setAccountName(event.target.value)} placeholder={t('Название аккаунта','Account name')}/></label><button className="secondary" disabled={busy}>{t('Добавить симулятор','Add simulator')}</button></form>}</section>}
-      </div>
-      {workspace&&account&&<div className="identity-grid">{canManageKeys&&<section><h3>{t('Ключ интеграции','Integration key')}</h3><p className="muted small">{selectedRole==='developer'?t('Ключ разработчика разрешает только чтение метаданных выбранного аккаунта.','Developer keys allow only metadata access for the selected account.'):t('Этот ключ даёт чтение аккаунта и чтение/отправку сообщений только выбранного аккаунта.','This key allows account metadata and message read/send for the selected account only.')}</p><form onSubmit={event=>{event.preventDefault();void perform(createIntegrationKey)}}><label>{t('Название ключа','Key name')}<input required maxLength={64} value={keyLabel} onChange={event=>setKeyLabel(event.target.value)}/></label><button className="secondary" disabled={busy||!canManageKeys}>{t('Создать ключ на 30 дней','Create 30-day key')}</button></form>{keySecret&&<div className="key-reveal"><label>{t('Сохраните ключ: он показывается один раз','Save the key: shown once')}<input readOnly type="password" autoComplete="off" value={keySecret}/></label><button className="quiet" onClick={()=>void perform(copyIntegrationKey)}>{t('Скопировать ключ','Copy key')}</button><button className="quiet" onClick={()=>setKeySecret('')}>{t('Скрыть','Dismiss')}</button></div>}</section>}{canUseMessages&&<section><h3>{t('Проверить отправку','Test messaging')}</h3><p className="muted">{t('Откройте кабинет с текущей пользовательской сессией. Сообщения останутся в симуляторе.','Open the console with your current user session. Messages stay in the simulator.')}</p><button className="primary" onClick={()=>openConsole()}>{t('Открыть кабинет','Open console')} →</button><button className="secondary inbox-open" disabled={busy} onClick={()=>openConsole('inbox')}>{t('Открыть общий inbox','Open shared inbox')} →</button></section>}</div>}
+      {workspace&&account&&<div className="identity-grid" id="workspace-integrations">{canManageKeys&&<section><h3>{t('Ключ интеграции','Integration key')}</h3><p className="muted small">{selectedRole==='developer'?t('Ключ разработчика разрешает только чтение метаданных выбранного аккаунта.','Developer keys allow only metadata access for the selected account.'):t('Этот ключ даёт чтение аккаунта и чтение/отправку сообщений только выбранного аккаунта.','This key allows account metadata and message read/send for the selected account only.')}</p><form onSubmit={event=>{event.preventDefault();void perform(createIntegrationKey)}}><label>{t('Название ключа','Key name')}<input required maxLength={64} value={keyLabel} onChange={event=>setKeyLabel(event.target.value)}/></label><button className="secondary" disabled={busy||!canManageKeys}>{t('Создать ключ на 30 дней','Create 30-day key')}</button></form>{keySecret&&<div className="key-reveal"><label>{t('Сохраните ключ: он показывается один раз','Save the key: shown once')}<input readOnly type="password" autoComplete="off" value={keySecret}/></label><button className="quiet" onClick={()=>void perform(copyIntegrationKey)}>{t('Скопировать ключ','Copy key')}</button><button className="quiet" onClick={()=>setKeySecret('')}>{t('Скрыть','Dismiss')}</button></div>}</section>}{canUseMessages&&<section><h3>{t('Проверить отправку','Test messaging')}</h3><p className="muted">{t('Откройте кабинет с текущей пользовательской сессией. Сообщения останутся в симуляторе.','Open the console with your current user session. Messages stay in the simulator.')}</p><button className="primary" onClick={()=>openConsole()}>{t('Открыть кабинет','Open console')} →</button><button className="secondary inbox-open" disabled={busy} onClick={()=>openConsole('inbox')}>{t('Открыть общий inbox','Open shared inbox')} →</button></section>}</div>}
       {workspace&&canUseBilling&&<section className="access-list"><h3>{t('Подписка и лимиты','Subscription and limits')}</h3><p className="muted small">{t('Период, отправки, аккаунты и места команды. Локальный тестовый режим без оплаты.','Period, sends, accounts and team seats. Local test mode without payments.')}</p><button className="secondary" disabled={busy} onClick={()=>openConsole('billing')}>{t('Открыть подписку','Open subscription')} →</button></section>}
+      <div id="workspace-team">
+      {workspace&&canCreateAccounts&&<details className="access-list team-section" key={`team-${workspace}`}
+        onToggle={event=>setTeamOpen(event.currentTarget.open)}>
+        <summary>{t('Участники и роли','Members and roles')}</summary>
+        {teamOpen&&<TeamManagement lang={lang} csrf={csrf} workspace={workspace} accounts={accounts}
+          onOwnAccessChanged={async()=>{const rows=await loadWorkspaces();await chooseWorkspace(workspace,rows,account)}}/>}
+      </details>}
       <AccessManagement key={workspace} lang={lang} csrf={csrf} workspace={workspace} accounts={accounts} keysEnabled={canManageKeys} keyRevision={keyRevision} onSignOut={clearIdentity}/>
       {canCreateAccounts&&workspace&&account&&<WebhookManagement key={`webhooks-${workspace}-${account}`} lang={lang} csrf={csrf} workspace={workspace} account={account} role={selectedRole}/>}
       <InvitationManagement key={`invitations-${workspace}`} lang={lang} csrf={csrf} workspace={workspaceAccessible?workspace:""} role={workspaceAccessible?selectedRole:undefined} accounts={accounts} onAccepted={async id=>{const rows=await loadWorkspaces();await chooseWorkspace(id,rows);setNotice(t('Приглашение принято.','Invitation accepted.'))}}/>
+      </div>
     </>}
     {error&&<div className="feedback error" role="alert">{error}</div>}{notice&&<div className="feedback success" role="status">{notice}</div>}
     </div></section>;

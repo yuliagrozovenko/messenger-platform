@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy import func, insert, or_, select, update
@@ -211,6 +211,14 @@ class ConversationControlService:
             now = await session.scalar(select(func.clock_timestamp()))
             await session.execute(update(cm.conversations).where(cm.conversations.c.id == conversation_id)
                 .values(**values))
+            if values.get("status") == "resolved":
+                from .inbox_snoozes import clear_snooze
+                await clear_snooze(session, auth.tenant_id, account_id, conversation_id)
+            if values.get("status") == "open":
+                from .inbox_merges import end_merge
+                from .inbox_transfers import end_transfer
+                await end_merge(session, auth.tenant_id, account_id, conversation_id, "reopened")
+                await end_transfer(session, auth.tenant_id, account_id, conversation_id, "reopened")
             await session.execute(insert(cm.changes).values(id=uuid4(), tenant_id=auth.tenant_id,
                 account_id=account_id, conversation_id=conversation_id, control_version=result["control_version"],
                 actor_user_id=actor.user_id, actor_membership_id=actor.membership_id, actor_session_id=actor.session_id,
@@ -230,7 +238,7 @@ class ConversationControlService:
         # tenant_session commits before the response can acknowledge ownership.
         return response
 
-    async def assignees(self, request, auth, account_id):
+    async def assignees(self, request, auth, account_id, *, after=None, limit=200):
         if auth.key_id is not None or auth.user_id is None or auth.session_id is None:
             raise HTTPException(403, "user_session_required")
         auth.require("conversations:assign", account_id)
@@ -242,14 +250,16 @@ class ConversationControlService:
                 m.accounts.c.tenant_id == auth.tenant_id).with_for_update(read=True))).mappings().first()
             if not account or account["status"] == "deleted":
                 raise HTTPException(404, "not_found")
-            # Bounded first vertical dropdown; it does not widen membership
-            # administration permissions or expose identity role user fields.
-            candidate_ids = list((await session.execute(select(m.memberships.c.id).where(
+            # The roster uses the same scoped directory as personal assignment.
+            candidates = select(m.memberships.c.id).where(
                 m.memberships.c.tenant_id == auth.tenant_id, m.memberships.c.revoked_at.is_(None),
                 m.memberships.c.role.in_(MANAGER_ROLES | {"operator"}),
                 or_(m.memberships.c.all_accounts.is_(True), m.memberships.c.account_ids.contains([account_id])))
-                .order_by(m.memberships.c.id).limit(201))).scalars())
-            lock_ids = sorted(set(candidate_ids[:200]) | {actor.membership_id}, key=str)
+            if after is not None:
+                candidates = candidates.where(m.memberships.c.id > after)
+            identifiers = list((await session.execute(candidates.order_by(m.memberships.c.id).limit(limit + 1))).scalars())
+            candidate_ids = identifiers[:limit]
+            lock_ids = sorted(set(candidate_ids) | {actor.membership_id}, key=str)
             members = (await session.execute(select(m.memberships).where(m.memberships.c.tenant_id == auth.tenant_id,
                 m.memberships.c.id.in_(lock_ids)).order_by(m.memberships.c.id).with_for_update(read=True))).mappings().all()
             member = next((item for item in members if item["id"] == actor.membership_id), None)
@@ -259,8 +269,12 @@ class ConversationControlService:
                 raise HTTPException(403, "action_not_allowed")
             await self._identity_check(request, actor, member)
             items = [{"membership_id": str(item["id"]), "user_id": str(item["user_id"]), "role": item["role"]}
-                     for item in members if item["id"] in candidate_ids[:200] and membership_can(item, "messages:send", account_id)]
-            return {"items": items, "has_more": len(candidate_ids) > 200}
+                     for item in members if item["id"] in candidate_ids and membership_can(item, "messages:send", account_id)]
+            has_more = len(identifiers) > limit
+            result = {"items": items, "has_more": has_more}
+            if has_more:
+                result["next_after"] = str(candidate_ids[-1])
+            return result
 
 
 def router(authenticate):
@@ -318,11 +332,13 @@ def router(authenticate):
     result.include_router(routes)
 
     @result.get("/v1/accounts/{account_id}/inbox-assignees", tags=["Conversation controls"])
-    async def assignees(account_id: UUID, request: Request, auth=Depends(authenticate)):
+    async def assignees(account_id: UUID, request: Request, after: UUID | None = None,
+                        limit: int = Query(200, ge=1, le=200), auth=Depends(authenticate)):
         if auth.key_id is not None:
             raise HTTPException(403, "user_session_required")
         auth.require("conversations:assign", account_id)
         await auth.session.rollback()
-        return await ConversationControlService(request.app.state.engine).assignees(request, auth, account_id)
+        return await ConversationControlService(request.app.state.engine).assignees(
+            request, auth, account_id, after=after, limit=limit)
 
     return result

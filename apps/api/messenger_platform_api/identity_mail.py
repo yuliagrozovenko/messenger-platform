@@ -313,12 +313,19 @@ class SMTPMailTransport:
             config = self.config
             purpose = payload["purpose"]
             subject = {"verify_email": "Verify your email", "reset_password": "Password reset",
-                "security_notification": "Account security notification", "workspace_invitation": "Workspace invitation"}[purpose]
+                "security_notification": "Account security notification", "workspace_invitation": "Workspace invitation",
+                "inbox_follow_mail": "New messages in Inbox"}[purpose]
+            if purpose == "inbox_follow_mail" and payload["locale"] == "ru":
+                subject = "Новые сообщения в Inbox"
             message = EmailMessage()
             message["From"], message["To"], message["Subject"] = config.mail_from, payload["recipient"], subject
             message["Message-ID"] = f"<{UUID(str(mail_id))}@{Address(addr_spec=config.mail_from).domain}>"
             if purpose == "security_notification":
                 body = f"Security event: {payload['event']}\nTime: {payload['occurred_at']}\nIf this was not you, secure your account."
+            elif purpose == "inbox_follow_mail":
+                summary = ("Есть новые непросмотренные сообщения в диалогах по подписке."
+                           if payload["locale"] == "ru" else "Followed conversations have new unseen messages.")
+                body = f"{summary}\n\n{payload['inbox_url']}"
             else:
                 body = f"{subject}\nPaste this code into Messenger Platform:\n{payload['token']}\nExpires: {payload.get('expires_at', 'see account screen')}"
             message.set_content(body)

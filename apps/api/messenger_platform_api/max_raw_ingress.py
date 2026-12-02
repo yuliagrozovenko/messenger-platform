@@ -234,7 +234,7 @@ async def _project_incoming(session, route, incoming, receipt_id, now):
             account_id=route["account_id"], destination_kind=kind, destination_id=destination_id,
             synthetic=True, authenticated_incoming=True)
         realtime = await prepare_stream(session, route["tenant_id"], route["account_id"], synthetic=True)
-        linkage = await allocate_message_link(session, conversation, direction="inbound")
+        linkage = await allocate_message_link(session, conversation, direction="inbound", incoming_text=incoming.text)
         message = (await session.execute(insert(m.messages).values(id=uuid4(), tenant_id=route["tenant_id"],
             account_id=route["account_id"], actor_origin="external_contact", direction="inbound", source="live",
             destination_kind=kind, destination_id=destination_id, chat_id=destination_id if kind == "chat" else None,

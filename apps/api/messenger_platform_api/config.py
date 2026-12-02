@@ -17,6 +17,8 @@ class Settings:
     development_mail_dir: str = ""
     identity_mail_transport: str = "local"
     allow_smtp_identity_email: bool = False
+    inbox_follow_mail_enabled: bool = False
+    telegram_test_enabled: bool = False
     deployment_region: str = "local"
     worker_group: str = "local"
     billing_fake_enabled: bool = False
@@ -47,6 +49,8 @@ class Settings:
                    development_mail_dir=os.getenv("DEVELOPMENT_MAIL_DIR", ""),
                    identity_mail_transport=os.getenv("IDENTITY_MAIL_TRANSPORT", "local"),
                    allow_smtp_identity_email=os.getenv("ALLOW_SMTP_IDENTITY_EMAIL") == "1",
+                   inbox_follow_mail_enabled=os.getenv("INBOX_FOLLOW_MAIL_ENABLED") == "1",
+                   telegram_test_enabled=os.getenv("TELEGRAM_TEST_ENABLED") == "1",
                    deployment_region=os.getenv("DEPLOYMENT_REGION", "local"),
                    worker_group=os.getenv("WORKER_GROUP", "local"),
                    billing_fake_enabled=os.getenv("BILLING_FAKE_ENABLED") == "1",

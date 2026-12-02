@@ -1,14 +1,20 @@
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export type WorkspaceView = 'access' | 'messages' | 'inbox' | 'billing';
+export type ConsoleView = 'messages' | 'inbox' | 'reports' | 'billing';
+export type WorkspaceView = 'access' | ConsoleView;
 
-export function readWorkspaceLocation() {
+export function canViewReports(role?: string, mfaVerified?: boolean) {
+  return role === 'admin' || role === 'supervisor' || (role === 'owner' && mfaVerified === true);
+}
+
+export function readWorkspaceLocation(): { workspaceId: string; accountId: string; view: WorkspaceView } {
   const query = new URL(window.location.href).searchParams;
   const workspace = query.get('workspace') ?? '';
   const account = query.get('account') ?? '';
+  const view = query.get('view');
   return {
     workspaceId: uuid.test(workspace) ? workspace : '',
     accountId: uuid.test(account) ? account : '',
-    view: query.get('view') === 'messages' ? 'messages' as const : query.get('view') === 'inbox' ? 'inbox' as const : query.get('view') === 'billing' ? 'billing' as const : 'access' as const,
+    view: view === 'messages' || view === 'inbox' || view === 'reports' || view === 'billing' ? view : 'access',
   };
 }
 

@@ -15,9 +15,10 @@ from .billing_entitlements import (activate_account_slot, init_trial, lock_subsc
     reconcile_membership_seat, release_account_slot, require_subscription, reserve_account_slot,
     SEAT_ROLES)
 from .db import set_tenant
-from .identity import current_user
+from .identity import current_user, identity_engine
 from .permissions import ROLE_ACTIONS, KEY_ACTIONS, membership_can
 from .security import create_api_key, utcnow
+from .telegram_test import TELEGRAM_BOT, telegram_test_available
 
 
 class Strict(BaseModel):
@@ -31,7 +32,7 @@ class WorkspaceCreate(Strict):
 
 class AccountCreate(Strict):
     name: str=Field(min_length=1,max_length=100)
-    connector_type: Literal["simulator","max_web","max_bot_api","whatsapp_web","whatsapp_cloud","max_open_client"]
+    connector_type: Literal["simulator","web_chat","telegram_bot_api","max_web","max_bot_api","whatsapp_web","whatsapp_cloud","max_open_client"]
 
 
 class KeyCreate(Strict):
@@ -183,6 +184,8 @@ def router(authenticate):
                 raise HTTPException(409, "idempotency_conflict")
             await management_deadlines(auth, request, key, member)
             return replay["response_snapshot"]
+        if body.connector_type == TELEGRAM_BOT and not telegram_test_available(request.app.state.settings):
+            raise HTTPException(409, "capability_not_supported")
         subscription, period, now = await lock_subscription(auth.session, auth.tenant_id)
         now = await management_deadlines(auth, request, key, member)
         require_subscription(subscription, period, now)
@@ -210,13 +213,18 @@ def router(authenticate):
         account=(await auth.session.execute(select(m.accounts).where(m.accounts.c.id==account_id).with_for_update())).mappings().first()
         if not account:
             raise HTTPException(404,"not_found")
-        if account["connector_type"]!="simulator":
+        if account["connector_type"] not in {"simulator", "web_chat", TELEGRAM_BOT}:
+            raise HTTPException(409,"capability_not_supported")
+        if (account["connector_type"] == TELEGRAM_BOT and operation in {"start", "restart"}
+                and not telegram_test_available(request.app.state.settings)):
             raise HTTPException(409,"capability_not_supported")
         if account["status"] in ("deleted","deleting","suspended"):
             raise HTTPException(409,"account_state_conflict")
         key, member = await revalidate_management_access(auth, request, "accounts:connect", account_id)
         from .inbox_realtime import append_refresh, prepare_stream
-        realtime = await prepare_stream(auth.session, auth.tenant_id, account_id, synthetic=True)
+        from .web_chat import web_chat_synthetic
+        synthetic = account["connector_type"] in {"simulator", TELEGRAM_BOT} or web_chat_synthetic(request.app.state.settings)
+        realtime = await prepare_stream(auth.session, auth.tenant_id, account_id, synthetic=synthetic)
         subscription, period, now = await lock_subscription(auth.session, auth.tenant_id)
         now = await management_deadlines(auth, request, key, member)
         if operation not in {"stop", "deallocate"}:
@@ -234,7 +242,7 @@ def router(authenticate):
         if operation not in {"stop", "deallocate"}:
             require_subscription(subscription, period, now)
         await auth.session.commit()
-        return {"account_id":str(account_id),"status":status,"generation":generation,"synthetic":True}
+        return {"account_id":str(account_id),"status":status,"generation":generation,"synthetic":synthetic}
 
     @routes.get("/api-keys")
     async def list_keys(auth=Depends(authenticate)):
@@ -308,10 +316,31 @@ def router(authenticate):
         return value
 
     @routes.get("/memberships")
-    async def list_memberships(auth=Depends(authenticate)):
+    async def list_memberships(request: Request, auth=Depends(authenticate)):
+        """List memberships of the selected workspace.
+
+        User sessions receive viewer membership, role, and management eligibility.
+        Verified workspace owners and workspace-wide administrators also receive
+        member email addresses. Scoped administrators and API keys receive no email addresses.
+        """
         auth.require("memberships:read")
-        rows=(await auth.session.execute(select(m.memberships))).mappings().all()
-        return {"items":[dict(row) for row in rows]}
+        rows = (await auth.session.execute(select(m.memberships)
+            .where(m.memberships.c.tenant_id == auth.tenant_id)
+            .order_by(m.memberships.c.id))).mappings().all()
+        items = [dict(row) for row in rows]
+        if auth.key_id is not None:
+            return {"items": items}
+        can_manage = (auth.role == "owner" and auth.mfa_verified
+                      or auth.role == "admin" and auth.all_accounts)
+        if can_manage and items:
+            user_ids = [item["user_id"] for item in items]
+            async with identity_engine(request).connect() as connection:
+                addresses = dict((await connection.execute(select(m.users.c.id, m.users.c.email)
+                    .where(m.users.c.id.in_(user_ids)))).all())
+            for item in items:
+                item["email"] = addresses.get(item["user_id"])
+        return {"items": items, "viewer": {
+            "membership_id": auth.membership_id, "role": auth.role, "can_manage": can_manage}}
 
     @routes.patch("/memberships/{membership_id}")
     async def update_membership(membership_id:UUID,body:MembershipUpdate,request:Request,auth=Depends(authenticate)):

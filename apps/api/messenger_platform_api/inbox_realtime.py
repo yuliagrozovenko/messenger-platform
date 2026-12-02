@@ -26,6 +26,7 @@ from starlette.responses import Response
 from . import conversation_models as cm, inbox_realtime_models as rt, models as m
 from .db import set_tenant
 from .permissions import membership_can
+from .telegram_test import TELEGRAM_BOT, telegram_reply_ready
 from .identity import require_bootstrap_origin, stream_cookie_user, stream_session_authority
 
 
@@ -381,9 +382,12 @@ async def append_workspace_policy(session, tenant_id):
         .returning(rt.budgets.c.policy_sequence))
 
 
-async def _account_synthetic(session, account):
-    if account["connector_type"] == "simulator":
+async def _account_synthetic(session, account, settings):
+    if account["connector_type"] in {"simulator", TELEGRAM_BOT}:
         return True
+    if account["connector_type"] == "web_chat":
+        from .web_chat import web_chat_synthetic
+        return web_chat_synthetic(settings)
     from .main import synthetic_max_accounts
     return account["id"] in await synthetic_max_accounts(session, [account])
 
@@ -484,7 +488,8 @@ async def short_scope(request, actor, *, write=False, conversation_id=None, memb
         member = next((row for row in members if row["id"] == actor.membership_id), None)
         _member_gate(actor, member, actor.account_id, user)
         now = await session.scalar(select(func.clock_timestamp()))
-        ctx = ReadContext(session, actor, account, member, now, await _account_synthetic(session, account), conversation)
+        ctx = ReadContext(session, actor, account, member, now,
+            await _account_synthetic(session, account, request.app.state.settings), conversation)
         try:
             yield ctx
         except BaseException:
@@ -745,7 +750,7 @@ class InboxStreamResponse(Response):
                 pass
 
 
-async def _reply_policy(session, tenant_id, account, conversation):
+async def _reply_policy(session, tenant_id, account, conversation, settings):
     """Read policy without materializing expiry or changing billing reservations."""
     from . import billing_models as bm
     subscription = (await session.execute(select(bm.subscriptions).where(bm.subscriptions.c.tenant_id == tenant_id)
@@ -765,6 +770,11 @@ async def _reply_policy(session, tenant_id, account, conversation):
     ready = account["status"] == "connected"
     if account["connector_type"] == "simulator":
         ready = ready and conversation["destination_kind"] == "chat"
+    elif account["connector_type"] == "web_chat":
+        from .web_chat import web_chat_target_available
+        ready = await web_chat_target_available(session, account, conversation["destination_kind"], conversation["destination_id"])
+    elif account["connector_type"] == TELEGRAM_BOT:
+        ready = telegram_reply_ready(account["status"], conversation, settings)
     elif account["connector_type"] == "max_bot_api":
         from .max_connections import connection_ready
         from messenger_connector_max.text_transport import ChatDestination, UserDestination
@@ -810,7 +820,7 @@ async def heartbeat_presence(request, actor, conversation_id, body):
     async with short_scope(request, actor, write=True, conversation_id=conversation_id) as ctx:
         identifier = codec.decode_connection(body.connection_token, actor, ctx.now)
         prepared = await prepare_stream(ctx.session, actor.tenant_id, actor.account_id, synthetic=ctx.synthetic)
-        policy = await _reply_policy(ctx.session, actor.tenant_id, ctx.account, ctx.conversation) if body.typing == "reply" else None
+        policy = await _reply_policy(ctx.session, actor.tenant_id, ctx.account, ctx.conversation, request.app.state.settings) if body.typing == "reply" else None
         connection = (await ctx.session.execute(select(rt.connections).where(rt.connections.c.tenant_id == actor.tenant_id,
             rt.connections.c.account_id == actor.account_id, rt.connections.c.id == identifier)
             .with_for_update(key_share=True))).mappings().first()
@@ -894,7 +904,7 @@ async def list_presence(request, actor, conversation_id):
                 rt.presence.c.membership_id.in_(candidates), rt.presence.c.viewing.is_(True), rt.presence.c.view_expires_at > now,
                 rt.connections.c.closed_at.is_(None), rt.connections.c.expires_at > now, rt.connections.c.hard_expires_at > now)
             .order_by(rt.presence.c.membership_id, rt.presence.c.id).limit(999))).mappings().all()
-        policy = await _reply_policy(ctx.session, actor.tenant_id, ctx.account, ctx.conversation) if any(row["typing"] == "reply" for row in rows) else None
+        policy = await _reply_policy(ctx.session, actor.tenant_id, ctx.account, ctx.conversation, request.app.state.settings) if any(row["typing"] == "reply" for row in rows) else None
         sessions = await final_gate(request, ctx, targets=[{key: row[key] for key in (
             "user_id", "session_id", "mfa_generation", "recovery_generation")} for row in rows])
         items = {}

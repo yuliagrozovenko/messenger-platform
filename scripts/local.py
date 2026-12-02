@@ -52,6 +52,10 @@ def local_mail_environment(env, role):
                      "WORKER_GROUP", "DEPLOYMENT_REGION"):
             if name in env:
                 child[name] = env[name]
+        if env.get("INBOX_FOLLOW_MAIL_ENABLED") == "1":
+            child["INBOX_FOLLOW_MAIL_ENABLED"] = "1"
+            if "PUBLIC_ORIGIN" in env:
+                child["PUBLIC_ORIGIN"] = env["PUBLIC_ORIGIN"]
     child.update(APP_ENV="development", IDENTITY_MAIL_TRANSPORT="local", ALLOW_SMTP_IDENTITY_EMAIL="0",
                  DEVELOPMENT_MAIL_DIR=str(WORK / "mail"), DATABASE_POOL_SIZE="4", DATABASE_MAX_OVERFLOW="0")
     return child

@@ -7,11 +7,14 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
-from sqlalchemy import and_, func, insert, literal_column, or_, select, text, update
+from sqlalchemy import and_, func, insert, literal_column, or_, select, text, tuple_, update
 
 from . import conversation_models as cm, models as m
 from .identity import current_user
 from .permissions import ROLE_ACTIONS, membership_can
+
+AUTO_REPLY_ORIGIN = "automation"
+CAMPAIGN_ORIGIN = "campaign"
 
 
 async def ensure_conversation(session, *, tenant_id, account_id, destination_kind,
@@ -46,7 +49,8 @@ async def ensure_conversation(session, *, tenant_id, account_id, destination_kin
     return row
 
 
-async def allocate_message_link(session, conversation, *, source="live", direction="outbound"):
+async def allocate_message_link(session, conversation, *, source="live", direction="outbound", incoming_text=None,
+                                reopen_resolved=False):
     """Increment only for a new persisted message; replay/dedup/status never call."""
     values = {"next_sequence": cm.conversations.c.next_sequence + 1}
     if source == "live":
@@ -55,9 +59,24 @@ async def allocate_message_link(session, conversation, *, source="live", directi
         if direction == "inbound":
             values.update(last_inbound_live_sequence=cm.conversations.c.next_sequence + 1,
                 attention_version=cm.conversations.c.attention_version + 1)
+            if conversation["status"] == "resolved":
+                from .inbox_merges import end_merge
+                from .inbox_transfers import end_transfer
+                scope = (session, conversation["tenant_id"], conversation["account_id"], conversation["id"], "incoming")
+                if await end_merge(*scope) or await end_transfer(*scope) or reopen_resolved:
+                    values.update(status="open", control_version=cm.conversations.c.control_version + 1)
     row = (await session.execute(update(cm.conversations).where(
         cm.conversations.c.id == conversation["id"]).values(**values)
         .returning(cm.conversations))).mappings().one()
+    if source == "live" and direction == "inbound":
+        if conversation["last_inbound_live_sequence"] == 0:
+            from .inbox_sla import start_first_reply_clock
+            if incoming_text is not None:
+                from .inbox_rules import apply_routing_rule
+                await apply_routing_rule(session, row, incoming_text)
+            await start_first_reply_clock(session, row)
+        from .inbox_auto_routing import route_live_incoming
+        await route_live_incoming(session, row)
     return {"conversation_id": row["id"], "conversation_sequence": row["next_sequence"],
         "reply_covers_incoming_sequence": row["last_inbound_live_sequence"]
             if direction == "outbound" and source == "live" else None}
@@ -79,6 +98,8 @@ async def advance_answered_attention(session, message, status):
         cm.conversations.c.id == message["conversation_id"],
         cm.conversations.c.last_answered_inbound_sequence < coverage).values(
             last_answered_inbound_sequence=coverage, attention_version=cm.conversations.c.attention_version + 1))
+    from .inbox_sla import confirm_first_reply
+    await confirm_first_reply(session, message)
     return bool(result.rowcount)
 
 
@@ -92,7 +113,7 @@ async def lock_message_conversation(session, message):
 
 def send_policy_error(conversation, *, actor_origin, membership_id=None,
                       expected_version=None, role=None):
-    if actor_origin == "integration":
+    if actor_origin in {"integration", AUTO_REPLY_ORIGIN, CAMPAIGN_ORIGIN}:
         if conversation["control_mode"] == "manual":
             return "automation_paused"
     else:
@@ -249,12 +270,38 @@ class ThreadReply(BaseModel):
 
 
 def router(authenticate, send):
+    from .inbox_auto_reply import auto_reply_installed
+    from .inbox_contact_history import load_contact_link
+    from .inbox_escalations import escalations_installed, select_escalation
+    from .inbox_rules import rule_hit_view, rules_installed, select_rule_hit
+    from .inbox_merges import merge_summary
+    from .inbox_sla import first_reply_view, select_first_reply, sla_installed
+    from .inbox_snoozes import select_snooze, snooze_installed, snooze_view
+    from .inbox_teams import select_team_assignment, team_assignment_view, teams_installed
+    from .inbox_transfers import received_transfer, transfer_summary, transfers_installed
+    from .inbox_views import conversation_following, follows_installed
+    from .inbox_follow_mail import follow_mail_configured, follow_mail_installed
+
     routes = APIRouter()
 
-    async def find(auth, conversation_id):
-        row = (await auth.session.execute(select(cm.conversations).where(
+    async def find(auth, conversation_id, *, include_inbox_metadata=False):
+        query = select(cm.conversations).where(
             cm.conversations.c.id == conversation_id, cm.conversations.c.account_id.in_(auth.account_ids))
-            )).mappings().first()
+        if include_inbox_metadata:
+            query = query.add_columns(m.accounts.c.connector_type, m.accounts.c.status.label("account_status")).join(
+                m.accounts, and_(m.accounts.c.tenant_id == cm.conversations.c.tenant_id,
+                                 m.accounts.c.id == cm.conversations.c.account_id))
+            if await snooze_installed(auth.session):
+                query, _ = select_snooze(query)
+            if await teams_installed(auth.session):
+                query, _ = select_team_assignment(query)
+            if await sla_installed(auth.session):
+                query, _ = select_first_reply(query)
+                if await escalations_installed(auth.session):
+                    query = select_escalation(query)
+            if await rules_installed(auth.session):
+                query = select_rule_hit(query)
+        row = (await auth.session.execute(query)).mappings().first()
         if row is None:
             raise HTTPException(404, "not_found")
         return row
@@ -264,7 +311,19 @@ def router(authenticate, send):
         result = conversation_view(row, auth)
         if auth.key_id is None and "inbox:read" in auth.actions:
             from .inbox_attention import private_conversation_fields
+            from .inbox_priorities import priorities_for_conversations
             result.update(await private_conversation_fields(auth, row))
+            priorities = await priorities_for_conversations(auth, [row])
+            if row["id"] in priorities:
+                result["priority"] = priorities[row["id"]]
+            if "snooze_version" in row:
+                result["snooze"] = snooze_view(auth, row)
+            if "routing_team_version" in row:
+                result["team_assignment"] = team_assignment_view(auth, row)
+            if row.get("first_reply_due_at") is not None:
+                result["first_reply_sla"] = first_reply_view(row)
+            if row.get("rule_applied_at") is not None:
+                result["routing_rule"] = rule_hit_view(row)
         if row["last_live_sequence"]:
             latest = (await auth.session.execute(select(m.messages).where(
                 m.messages.c.conversation_id == row["id"],
@@ -275,7 +334,6 @@ def router(authenticate, send):
 
     async def decorate_page(auth, rows):
         from .main import message_view
-        from sqlalchemy import tuple_
         latest = {}
         links = [(row["id"], row["last_live_sequence"]) for row in rows if row["last_live_sequence"]]
         if links:
@@ -284,14 +342,29 @@ def router(authenticate, send):
                 tuple_(m.messages.c.conversation_id, m.messages.c.conversation_sequence).in_(links)))).mappings()
             latest = {row["conversation_id"]: message_view(row) for row in messages}
         private = {}
+        priorities = {}
         if auth.key_id is None and "inbox:read" in auth.actions:
             from .inbox_attention import private_conversation_page_fields
+            from .inbox_priorities import priorities_for_conversations
             private = await private_conversation_page_fields(auth, rows)
+            priorities = await priorities_for_conversations(auth, rows)
         result = []
         for row in rows:
             item = {**conversation_view(row, auth), **private.get(row["id"], {})}
             if row["id"] in latest:
                 item["last_message"] = latest[row["id"]]
+            if row["id"] in priorities:
+                item["priority"] = priorities[row["id"]]
+            if "snooze_version" in row:
+                item["snooze"] = snooze_view(auth, row)
+            if "transfer_received" in row:
+                item["transfer_received"] = row["transfer_received"]
+            if "routing_team_version" in row:
+                item["team_assignment"] = team_assignment_view(auth, row)
+            if row.get("first_reply_due_at") is not None:
+                item["first_reply_sla"] = first_reply_view(row)
+            if row.get("rule_applied_at") is not None:
+                item["routing_rule"] = rule_hit_view(row)
             result.append((row, item))
         return result
 
@@ -301,8 +374,11 @@ def router(authenticate, send):
             status: Literal["open", "resolved"] | None = None, cursor: str | None = None,
             q: str | None = None, label_id: UUID | None = None,
             unread: bool | None = None, needs_reply: bool | None = None,
+            sort: Literal["newest", "oldest"] = "newest", snoozed: bool = False, team_id: UUID | None = None,
+            sla_overdue: bool = False,
             limit: int = Query(50, ge=1, le=100), auth=Depends(authenticate)):
-        private_filters = q is not None or label_id is not None or unread is not None or needs_reply is not None
+        private_filters = (q is not None or label_id is not None or unread is not None
+                           or needs_reply is not None or snoozed or team_id is not None or sla_overdue)
         if auth.key_id is not None and private_filters:
             raise HTTPException(403, "cookie_session_required")
         if auth.key_id is None:
@@ -318,18 +394,61 @@ def router(authenticate, send):
         key, member = await revalidate_read(auth, request, account_id,
             action="inbox:read" if auth.key_id is None else "messages:read")
         query_hash = None
-        if private_filters:
+        if private_filters or sort == "oldest":
             from .inbox_catalog import fingerprint
             query_hash = fingerprint("conversation_filters", account_id=str(account_id) if account_id else None,
                 queue=queue, status=status, q=q, label_id=str(label_id) if label_id else None,
                 unread=unread, needs_reply=needs_reply, membership_id=str(auth.membership_id),
                 membership_generation=auth.membership_generation,
                 account_scope=sorted(str(identifier) for identifier in auth.account_ids))
+            if sort == "oldest":
+                query_hash = fingerprint("conversation_sort", filters=query_hash, sort=sort)
+            if snoozed:
+                query_hash = fingerprint("conversation_snoozed", filters=query_hash)
+            if team_id is not None:
+                query_hash = fingerprint("conversation_team", filters=query_hash, team_id=str(team_id))
+            if sla_overdue:
+                query_hash = fingerprint("conversation_first_reply_overdue", filters=query_hash)
         query = select(cm.conversations).where(cm.conversations.c.account_id.in_(auth.account_ids))
         if account_id is not None:
             query = query.where(cm.conversations.c.account_id == account_id)
         if status is not None:
             query = query.where(cm.conversations.c.status == status)
+        eligible_activity = cm.conversations.c.last_live_sequence > 0
+        teams_available = False
+        sla_available = False
+        escalation_available = False
+        rules_available = False
+        if auth.key_id is None:
+            teams_available = await teams_installed(auth.session)
+            if teams_available:
+                query, routing_team = select_team_assignment(query)
+                if team_id is not None:
+                    query = query.where(routing_team == team_id)
+            elif team_id is not None:
+                raise HTTPException(503, "inbox_teams_not_installed")
+            if await transfers_installed(auth.session):
+                transfer_flag = received_transfer()
+                query = query.add_columns(transfer_flag.label("transfer_received"))
+                eligible_activity = or_(eligible_activity, transfer_flag)
+            if await snooze_installed(auth.session):
+                query, until = select_snooze(query)
+                query = query.where(until.is_not(None) if snoozed else until.is_(None))
+            elif snoozed:
+                raise HTTPException(503, "inbox_snoozes_not_installed")
+            sla_available = await sla_installed(auth.session)
+            if sla_available:
+                query, overdue = select_first_reply(query)
+                if sla_overdue:
+                    query = query.where(overdue)
+                escalation_available = await escalations_installed(auth.session)
+                if escalation_available:
+                    query = select_escalation(query)
+            elif sla_overdue:
+                raise HTTPException(503, "inbox_first_reply_not_installed")
+            rules_available = await rules_installed(auth.session)
+            if rules_available:
+                query = select_rule_hit(query)
         if private_filters:
             from . import inbox_collaboration_models as ic
             if unread is not None:
@@ -384,12 +503,17 @@ def router(authenticate, send):
             query = query.where(cm.conversations.c.assignee_membership_id == auth.membership_id)
         elif queue == "unassigned":
             query = query.where(cm.conversations.c.assignee_membership_id.is_(None),
-                cm.conversations.c.last_live_sequence > 0)
+                eligible_activity)
         activity = func.coalesce(cm.conversations.c.last_activity_at, cm.conversations.c.created_at)
+        position = tuple_(activity, cm.conversations.c.id)
+        oldest_first = sort == "oldest"
         if cursor:
             stamp, identifier = decode_cursor(cursor, query_hash)
-            query = query.where(or_(activity < stamp, and_(activity == stamp, cm.conversations.c.id < identifier)))
-        query = query.order_by(activity.desc(), cm.conversations.c.id.desc()).limit(limit + 1)
+            boundary = tuple_(stamp, identifier)
+            query = query.where(position > boundary if oldest_first else position < boundary)
+        ordered = (activity.asc(), cm.conversations.c.id.asc()) if oldest_first else (
+            activity.desc(), cm.conversations.c.id.desc())
+        query = query.order_by(*ordered).limit(limit + 1)
         # A note may expire during the original cookie/session check. Refill once
         # using fresh SQL time; account SHARE locks retain redaction and catalog
         # state, and the source relation locks are already held by this transaction.
@@ -402,8 +526,23 @@ def router(authenticate, send):
                 or row["note_matching_until"] is None or row["note_matching_until"] > checked_at]
             if len(visible) == len(rows) or attempt == 1:
                 break
-        return {"items": [item for _, item in visible[:limit]],
-            "next_cursor": encode_cursor(visible[limit-1][0], query_hash) if len(visible) > limit else None}
+        result = {"items": [item for _, item in visible[:limit]],
+                  "next_cursor": encode_cursor(visible[limit-1][0], query_hash) if len(visible) > limit else None}
+        if teams_available:
+            result["teams_available"] = True
+        if sla_available:
+            result["first_reply_sla_available"] = True
+        if escalation_available:
+            result["first_reply_escalation_available"] = True
+        if rules_available and "inbox:manage" in auth.actions:
+            result["routing_rules_available"] = True
+        if auth.key_id is None and "inbox:manage" in auth.actions and await auto_reply_installed(auth.session):
+            result["auto_reply_available"] = True
+        if auth.key_id is None and "inbox:read" in auth.actions and await follows_installed(auth.session):
+            result["follows_available"] = True
+            if follow_mail_configured(request.app.state.settings) and await follow_mail_installed(auth.session):
+                result["follow_mail_available"] = True
+        return result
 
     @routes.get("/v1/conversations/{conversation_id}")
     async def detail(conversation_id: UUID, request: Request, auth=Depends(authenticate)):
@@ -414,11 +553,34 @@ def router(authenticate, send):
             key, member = await catalog_read_scope(auth, request, located["account_id"])
         else:
             key, member = await revalidate_read(auth, request)
-        row = await find(auth, conversation_id)
+        row = await find(auth, conversation_id, include_inbox_metadata=auth.key_id is None)
         result = await decorate(auth, row)
-        if row["primary_contact_id"]:
+        contact_id = row["primary_contact_id"]
+        if auth.key_id is None and "inbox:read" in auth.actions:
+            from .telegram_test import TELEGRAM_BOT, telegram_reply_ready
+            if (row["connector_type"] == TELEGRAM_BOT and "reply" in result["allowed_actions"]
+                    and not telegram_reply_ready(row["account_status"], row, request.app.state.settings)):
+                result["allowed_actions"].remove("reply")
+            if getattr(request.app.state, "media_upload_service", None) is not None:
+                result["media_uploads_available"] = True
+            if await follows_installed(auth.session):
+                result["following"] = await conversation_following(auth, member, row)
+            link = await load_contact_link(auth, row)
+            if link is not None:
+                result["contact_link"] = link
+                contact_id = link["contact_id"]
+            merge = await merge_summary(auth, row)
+            transfer = await transfer_summary(auth, row)
+            if transfer is not None:
+                result["transfer"] = transfer
+            if merge is not None:
+                if transfer and transfer["sent"]:
+                    merge["can_merge"] = False
+                result["merge"] = merge
+        if contact_id:
             contact = (await auth.session.execute(select(cm.contacts).where(
-                cm.contacts.c.id == row["primary_contact_id"], cm.contacts.c.account_id == row["account_id"]
+                cm.contacts.c.tenant_id == auth.tenant_id, cm.contacts.c.id == contact_id,
+                cm.contacts.c.account_id == row["account_id"]
                 ))).mappings().one()
             result["contact"] = contact_view(contact)
         await read_deadlines(auth, request, key, member)

@@ -10,7 +10,13 @@ from messenger_common.http import BodyLimitMiddleware
 
 from .config import Settings
 from .db import make_engine
-from .provider_inbox import ProviderEvent, IngressError, ingest_event
+from .provider_inbox import ProviderEvent, IngressError, ingest_event, ingest_telegram_update
+
+
+def _credential(authorization):
+    if not authorization or not authorization.startswith("Connector ") or len(authorization) > 256:
+        raise HTTPException(401, "invalid_connector_credential")
+    return authorization[10:]
 
 
 def create_connector_app(settings=None, engine=None):
@@ -58,9 +64,11 @@ def create_connector_app(settings=None, engine=None):
 
     @app.post("/internal/v1/provider-events", status_code=202)
     async def receive(body: ProviderEvent, authorization: str | None = Header(default=None)):
-        if not authorization or not authorization.startswith("Connector ") or len(authorization) > 256:
-            raise HTTPException(401, "invalid_connector_credential")
-        return await ingest_event(engine, settings, authorization[10:], body)
+        return await ingest_event(engine, settings, _credential(authorization), body)
+
+    @app.post("/internal/v1/telegram-test/updates", status_code=202)
+    async def receive_telegram(body: dict, authorization: str | None = Header(default=None)):
+        return await ingest_telegram_update(engine, settings, _credential(authorization), body)
 
     return app
 

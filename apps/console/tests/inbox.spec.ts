@@ -244,7 +244,7 @@ test('logout while control response is held cannot restore Inbox or draft', asyn
   const state = await backend(page); state.holdControl = true; await openThread(page);
   await page.getByRole('button', { name: 'Взять диалог', exact: true }).click(); await expect.poll(() => state.held.length).toBeGreaterThan(0);
   await page.getByRole('button', { name: 'Выйти', exact: true }).click();
-  await expect(page.getByLabel('Ключ API тестового пространства', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Войти →', exact: true })).toBeVisible();
   for (const route of state.held) await route.fulfill({ json: { conversation: state.threads[0] } });
   await expect(page.getByLabel('Общий inbox', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Synthetic incoming >2^53', { exact: true })).toHaveCount(0);

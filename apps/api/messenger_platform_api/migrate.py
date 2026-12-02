@@ -6,6 +6,7 @@ from pathlib import Path
 from alembic import command
 from alembic.config import Config
 
+from .inbox_views_schema import install as install_inbox_views
 from .migration_check import check_schema
 
 
@@ -25,12 +26,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument('--check', action='store_true', help='Read-only check for model/schema drift')
+    operation.add_argument('--inbox-views', action='store_true', help='Install saved Inbox views on an existing checkpoint')
     operation.add_argument('--revision', type=_revision,
                            help=f'Upgrade through this four-digit revision (default: {DEFAULT_REVISION})')
     args = parser.parse_args(argv)
     url = os.environ["DATABASE_ADMIN_URL"]
     if not url.startswith("postgresql+asyncpg://"):
         raise ValueError("PostgreSQL asyncpg admin URL required")
+    runtime_role = os.getenv("DATABASE_RUNTIME_ROLE", "messenger_runtime")
+    if args.inbox_views:
+        asyncio.run(install_inbox_views(url, runtime_role))
+        return
     if args.check:
         try:
             differences = asyncio.run(check_schema(url))
@@ -45,8 +51,10 @@ def main(argv=None):
     config = Config()
     config.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "migrations"))
     config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
-    config.set_main_option("runtime_role", os.getenv("DATABASE_RUNTIME_ROLE", "messenger_runtime"))
+    config.set_main_option("runtime_role", runtime_role)
     command.upgrade(config, args.revision or DEFAULT_REVISION)
+    if args.revision is None:
+        asyncio.run(install_inbox_views(url, runtime_role))
 
 
 if __name__ == "__main__":

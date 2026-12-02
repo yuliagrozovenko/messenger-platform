@@ -13,15 +13,19 @@ from sqlalchemy.exc import (DBAPIError, DataError, IntegrityError, InternalError
 
 from messenger_contracts import SendTextCommand, TextPayload
 from messenger_contracts.simulator import DeterministicSimulator, StaleGeneration
+from messenger_contracts.telegram import TelegramContractError
 from messenger_platform_api import models as m
 from messenger_platform_api import billing_models as bm
 from messenger_platform_api import billing_payment_models as pm, billing_refund_models as rm
 from messenger_platform_api.db import tenant_session
 from messenger_platform_api.security import utcnow, decrypt_secret, sign_webhook
+from messenger_platform_api.telegram_test import TELEGRAM_BOT, synthetic_telegram_acceptance, telegram_reply_ready
 from messenger_platform_api.permissions import membership_can
 from messenger_platform_api.webhook_policy import require_delivery
 from messenger_platform_api.destinations import message_destination_view
-from messenger_platform_api.inbox import lock_message_conversation, dispatch_policy_error, advance_answered_attention
+from messenger_platform_api.inbox import (
+    AUTO_REPLY_ORIGIN, CAMPAIGN_ORIGIN, advance_answered_attention, dispatch_policy_error, lock_message_conversation,
+)
 from messenger_platform_api.billing_entitlements import (lock_subscription,
     dispatch_error as billing_dispatch_error, subscription_error,
     EXPIRABLE_STATES, subscription_deadline, financial_period_error)
@@ -34,6 +38,12 @@ from .webhook_verification import verify_one
 
 
 async def authorized(session, message, now, *, lock=False):
+    if message.get("actor_origin") == AUTO_REPLY_ORIGIN:
+        from messenger_platform_api.inbox_auto_reply import auto_reply_authorized
+        return await auto_reply_authorized(session, message, lock=lock)
+    if message.get("actor_origin") == CAMPAIGN_ORIGIN:
+        from messenger_platform_api.inbox_campaigns import campaign_authorized
+        return await campaign_authorized(session, message, lock=lock)
     key = None
     user_id=message.get("actor_user_id")
     if message["api_key_id"]:
@@ -88,6 +98,7 @@ class Worker:
         self.max_dispatcher = None
         self._billing_maintenance_due = {}
         self._payment_maintenance_due = {}
+        self._sla_check_due = {}
         from .inbox_retention import InboxRetention
         self.inbox_retention = InboxRetention(settings.inbox_maintenance_database_url) \
             if settings.inbox_maintenance_database_url else None
@@ -107,6 +118,16 @@ class Worker:
         if not self.settings.allow_public_webhooks:
             return False
         return await verify_one(self.engine, self.settings, self.https_transport, tenant_id)
+
+    async def maintain_first_reply(self, tenant_id):
+        if self._sla_check_due.get(tenant_id, 0) > time.monotonic():
+            return False
+        from messenger_platform_api.inbox_escalations import escalate_one
+        async with tenant_session(self.engine, tenant_id) as session:
+            escalated = await escalate_one(session, tenant_id)
+        if not escalated:
+            self._sla_check_due[tenant_id] = time.monotonic() + 5
+        return escalated
 
     async def maintain_payments(self, tenant_id, *, force=False, raise_on_failure=False):
         if self.billing_payment_service is None:
@@ -359,7 +380,7 @@ class Worker:
             if message["expires_at"] <= now:
                 await self._finish_locked(session, message, "expired", error_code="message_expired")
                 return {"completed": True}
-            if message["not_before"] > now or account["status"] != "connected":
+            if message["not_before"] > now or (account["connector_type"] == "simulator" and account["status"] != "connected"):
                 return None
             if not await authorized(session,message,now,lock=True):
                 await self._finish_locked(session, message, "failed", error_code="authorization_revoked")
@@ -381,6 +402,31 @@ class Worker:
             billing_error = billing_error or await billing_dispatch_error(session, subscription, period, account["id"], now)
             if billing_error:
                 await self._finish_locked(session, message, "failed", error_code=billing_error)
+                return {"completed": True}
+            if account["connector_type"] == "web_chat":
+                from messenger_platform_api.web_chat import web_chat_target_available
+                available = await web_chat_target_available(session, account, message["destination_kind"], message["destination_id"])
+                if available:
+                    # The committed message is the delivery surface. No external
+                    # side effect or second dispatch transaction is required.
+                    await self._finish_locked(session, message, "provider_accepted", provider_message_id=f"web:{message['id']}")
+                else:
+                    await self._finish_locked(session, message, "failed", error_code="web_chat_visitor_unavailable")
+                return {"completed": True}
+            if account["connector_type"] == TELEGRAM_BOT:
+                if job["generation"] != account["generation"]:
+                    await self._finish_locked(session, message, "failed", error_code="stale_generation")
+                elif (not message["synthetic"]
+                      or not telegram_reply_ready(account["status"], conversation, self.settings)):
+                    await self._finish_locked(session, message, "failed", error_code="telegram_chat_unavailable")
+                else:
+                    try:
+                        provider_id = synthetic_telegram_acceptance(message)
+                    except TelegramContractError as exc:
+                        await self._finish_locked(session, message, "failed", error_code=str(exc))
+                    else:
+                        await self._finish_locked(session, message, "provider_accepted", provider_message_id=provider_id,
+                                                  observed_provider_chat_id=message["destination_id"])
                 return {"completed": True}
             if account["connector_type"] != "simulator":
                 await self._finish_locked(session, message, "failed", error_code="capability_not_supported")

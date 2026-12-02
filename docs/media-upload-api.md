@@ -1,12 +1,18 @@
 # Private quarantine upload API candidate
 
+Inbox exposes **Quarantined files** on a conversation when the API advertises
+`media_uploads_available`. The panel reserves an upload, streams the original
+PNG or TXT bytes, lists scoped metadata and confirms removal. It keeps the file,
+idempotency key and accepted upload ticket in memory for a retry. The ordinary
+startup still defaults to quarantine uploads disabled.
+
 Source implementation with **default-off local wiring and partial qualification**. This document records the
 candidate `media_uploads.py` orchestration around0029 sealed storage RPCs. It
 does not claim an enabled development route, scanner execution,
 ready object, native antivirus evidence or download support. Root owns actual
 PostgreSQL, preservation, recovery and runtime checks. `MEDIA_UPLOADS_ENABLED=1`
 registers routes and the exact binary bypass together, only in development/test.
-The default is off; no local environment was enabled. Enabled startup requires
+The default is off. Enabled startup requires
 a separate identity connection, a valid dedicated media keyring and strict
 schema0029/runtime-role checks before serving. Other child processes do not
 receive this keyring or flag. Successful cleanup drains before engines are disposed;

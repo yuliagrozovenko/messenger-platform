@@ -1,0 +1,16 @@
+.inbox-contact-consent { margin-top: 12px; }
+.inbox-contact-consent > button { width: auto; }
+.inbox-consent-panel { padding: 12px; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.inbox-consent-panel h4 { margin: 0; overflow-wrap: anywhere; }
+.inbox-consent-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.inbox-consent-form label { margin: 0; }
+.inbox-consent-wide { grid-column: 1 / -1; }
+.inbox-consent-badge { display: inline-block; padding: 4px 8px; border-radius: 6px; background: var(--raised); color: var(--secondary-ink); font-size: 12px; }
+.inbox-consent-badge.granted { background: var(--success-tint); color: var(--success); }
+.inbox-consent-badge.withdrawn { background: var(--danger-tint); color: var(--danger); }
+.inbox-consent-history { margin-top: 12px; }
+.inbox-consent-history ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.inbox-consent-history li { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.inbox-consent-history small { display: block; color: var(--muted); }
+.inbox-consent-history p { margin: 4px 0 0; }
+@media (max-width: 500px) { .inbox-consent-form { grid-template-columns: minmax(0, 1fr); } }

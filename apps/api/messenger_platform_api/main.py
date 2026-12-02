@@ -181,6 +181,7 @@ async def synthetic_max_accounts(session, accounts):
 
 
 def create_app(settings=None, engine=None, identity_engine=None, *, max_identity_probe=None):
+    from .telegram_test import TELEGRAM_BOT, telegram_reply_ready, telegram_test_available
     settings = settings or Settings.from_env()
     media_service = None
     media_process_owner = None
@@ -393,8 +394,11 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
         auth.require("accounts:read")
         rows = (await auth.session.execute(select(m.accounts).where(m.accounts.c.id.in_(auth.account_ids)))).mappings().all()
         synthetic_max = await synthetic_max_accounts(auth.session, rows)
+        from .web_chat import web_chat_synthetic
         return {"items": [{"id": str(r["id"]), "name": r["name"], "connector_type": r["connector_type"],
-                           "status": r["status"], "synthetic": r["connector_type"] == "simulator" or r["id"] in synthetic_max} for r in rows]}
+                           "status": r["status"], "synthetic": r["connector_type"] in {"simulator", TELEGRAM_BOT} or r["id"] in synthetic_max
+                           or (r["connector_type"] == "web_chat" and web_chat_synthetic(settings))} for r in rows],
+                **({"telegram_test_available": True} if telegram_test_available(settings) else {})}
 
     @app.get("/v1/accounts/{account_id}/capabilities")
     async def capabilities(account_id: UUID, auth: Auth = Depends(authenticate)):
@@ -405,7 +409,13 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
         if account["connector_type"]!="simulator":
             from messenger_contracts.capabilities import capabilities_for
             from messenger_contracts.models import ConnectorType
-            result = {"account_id":str(account_id),**capabilities_for(ConnectorType(account["connector_type"])).model_dump(mode="json")}
+            result = {"account_id": str(account_id), **capabilities_for(ConnectorType(account["connector_type"]),
+                telegram_test=telegram_test_available(settings)).model_dump(mode="json")}
+            if account["connector_type"] == TELEGRAM_BOT:
+                result["test_only"] = True
+            if account["connector_type"] == "web_chat":
+                from .web_chat import web_chat_synthetic
+                result["synthetic"] = web_chat_synthetic(settings)
             if account_id in await synthetic_max_accounts(auth.session, [account]):
                 result.update(synthetic=True, test_only=True)
             return result
@@ -414,9 +424,10 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
                 "delivery_receipts": "unsupported", "read_receipts": "unsupported"}
 
     async def send(body, request, idempotency_key, auth, *, expected_control_version=None, conversation_id=None):
-        from .inbox import ensure_conversation, allocate_message_link, send_policy_error
+        from .inbox import ensure_conversation, send_policy_error
         from .billing_entitlements import lock_subscription, require_account_allocation, require_subscription_policy
         from .billing_usage import reserve_send
+        from .outbound_queue import enqueue_outbound
         auth.require("messages:send", body.account_id)
         account = (await auth.session.execute(select(m.accounts).where(m.accounts.c.id == body.account_id))).mappings().first()
         if account is None:
@@ -451,9 +462,15 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
         if expires_at <= now or expires_at > now + timedelta(seconds=settings.max_ttl_seconds) or not_before >= expires_at:
             raise HTTPException(422, "invalid_message_lifetime")
         destination_kind, destination_id = destination_parts(body.destination)
+        synthetic = True
+        if account["connector_type"] == "web_chat":
+            from .web_chat import web_chat_synthetic, web_chat_target_available
+            if not await web_chat_target_available(auth.session, account, destination_kind, destination_id):
+                raise HTTPException(409, "web_chat_visitor_unavailable")
+            synthetic = web_chat_synthetic(settings)
         conversation = await ensure_conversation(auth.session, tenant_id=auth.tenant_id,
             account_id=body.account_id, destination_kind=destination_kind,
-            destination_id=destination_id, synthetic=True)
+            destination_id=destination_id, synthetic=synthetic)
         if conversation_id is not None and conversation["id"] != conversation_id:
             raise HTTPException(404, "not_found")
         connection = None
@@ -462,6 +479,18 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
                 raise HTTPException(409, "capability_not_supported")
             if account["status"] != "connected" and not body.queue_if_offline:
                 raise HTTPException(409, "account_not_ready")
+        elif account["connector_type"] == TELEGRAM_BOT:
+            from messenger_contracts.telegram import TelegramContractError, send_message_body
+            if not telegram_test_available(settings):
+                raise HTTPException(409, "capability_not_supported")
+            if account["status"] != "connected":
+                raise HTTPException(409, "account_not_ready")
+            if not telegram_reply_ready(account["status"], conversation, settings):
+                raise HTTPException(409, "telegram_chat_unavailable")
+            try:
+                send_message_body(destination_id, body.content.text)
+            except TelegramContractError as error:
+                raise HTTPException(422, str(error)) from None
         elif account["connector_type"] == "max_bot_api" and app.state.max_connection_service.synthetic_enabled:
             from messenger_connector_max.text_transport import UserDestination, ChatDestination
             from messenger_connector_max.provider_payload import MaxContractError
@@ -473,7 +502,7 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
             connection = await connection_ready(auth.session, account, allow_synthetic=True)
             if connection is None:
                 raise HTTPException(409, "account_not_ready")
-        else:
+        elif account["connector_type"] != "web_chat":
             raise HTTPException(409, "capability_not_supported")
         key, membership = await revalidate_send_access(auth, request, body.account_id, update_key=True)
         policy_error = send_policy_error(conversation,
@@ -484,7 +513,7 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
         if policy_error:
             raise HTTPException(409, policy_error)
         from .inbox_realtime import append_refresh, prepare_stream
-        realtime = await prepare_stream(auth.session, auth.tenant_id, body.account_id, synthetic=True)
+        realtime = await prepare_stream(auth.session, auth.tenant_id, body.account_id, synthetic=synthetic)
         subscription, period, _ = await lock_subscription(auth.session, auth.tenant_id)
         # Subscription/period locks can wait after IAM; recheck the original
         # cookie/key deadline before a new entitlement or quota reservation.
@@ -507,7 +536,6 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
             raise HTTPException(409, billing_error)
         if not reservation:
             raise HTTPException(429, "send_quota_exceeded", headers={"Retry-After": "60"})
-        linkage = await allocate_message_link(auth.session, conversation)
         message_id, operation_id = uuid4(), uuid4()
         values = dict(id=message_id, tenant_id=auth.tenant_id, account_id=body.account_id, api_key_id=auth.key_id,
             actor_user_id=auth.user_id, actor_origin="operator" if auth.key_id is None else "integration",
@@ -516,18 +544,12 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
             operation_id=operation_id, idempotency_key=idempotency_key, request_hash=request_hash,
             request_hash_version=2, idempotency_expires_at=now + timedelta(days=7),
             chat_id=destination_id if destination_kind == "chat" else None,
-            destination_kind=destination_kind, destination_id=destination_id, synthetic=True,
+            destination_kind=destination_kind, destination_id=destination_id, synthetic=synthetic,
             text=body.content.text, client_reference=body.client_reference, status="queued",
             expires_at=expires_at, not_before=not_before)
-        row = (await auth.session.execute(insert(m.messages).values(**values, **linkage).returning(m.messages))).mappings().one()
-        await auth.session.execute(insert(m.outbox).values(id=operation_id, tenant_id=auth.tenant_id,
-            account_id=body.account_id, message_id=message_id, state="pending",
+        row = await enqueue_outbound(auth.session, conversation, values, period["id"],
             connection_id=connection["id"] if connection is not None else None,
-            generation=account["generation"] if connection is not None else None))
-        await auth.session.execute(insert(m.usage).values(id=uuid4(), tenant_id=auth.tenant_id,
-            account_id=body.account_id, message_id=message_id, state="reserved", billing_period_id=period["id"]))
-        await auth.session.execute(insert(m.audit).values(id=uuid4(), tenant_id=auth.tenant_id, actor_key_id=auth.key_id,
-            actor_user_id=auth.user_id, action="message.accepted", object_id=message_id))
+            generation=account["generation"] if connection is not None or account["connector_type"] == TELEGRAM_BOT else None)
         if auth.key_id:
             await auth.session.execute(update(m.api_keys).where(m.api_keys.c.id==auth.key_id).values(last_used_at=now))
         await append_refresh(auth.session, realtime, ("list", "thread", "attention"))
@@ -652,11 +674,57 @@ def create_app(settings=None, engine=None, identity_engine=None, *, max_identity
     from .inbox_search import router as inbox_search_router
     from .inbox_collaboration_core import router as inbox_resources_router
     from .inbox_attention import router as inbox_attention_router
+    from .inbox_views import router as inbox_views_router
+    from .inbox_follow_mail import router as inbox_follow_mail_router
+    from .inbox_contact_profiles import router as inbox_contact_profiles_router
+    from .inbox_contact_segments import router as inbox_contact_segments_router
+    from .inbox_contact_consent import router as inbox_contact_consent_router
+    from .inbox_campaigns import router as inbox_campaigns_router
+    from .inbox_contact_history import router as inbox_contact_history_router
+    from .inbox_merges import router as inbox_merges_router
+    from .inbox_transfers import router as inbox_transfers_router
+    from .inbox_teams import router as inbox_teams_router
+    from .inbox_auto_routing import router as inbox_auto_routing_router
+    from .inbox_calendar import router as inbox_calendar_router
+    from .inbox_sla import router as inbox_sla_router
+    from .inbox_escalations import router as inbox_escalations_router
+    from .inbox_rules import router as inbox_rules_router
+    from .inbox_reports import router as inbox_reports_router
+    from .inbox_reply_suggestions import router as inbox_reply_suggestions_router
+    from .inbox_auto_reply import router as inbox_auto_reply_router
+    from .web_chat import router as web_chat_router
+    from .web_chat_feedback import router as web_chat_feedback_router
+    from .help_articles import router as help_articles_router
+    from .inbox_priorities import router as inbox_priorities_router
+    from .inbox_snoozes import router as inbox_snoozes_router
     app.include_router(inbox_notes_router(authenticate))
     app.include_router(inbox_catalog_router(authenticate))
     app.include_router(inbox_search_router(authenticate))
     app.include_router(inbox_resources_router(authenticate))
     app.include_router(inbox_attention_router(authenticate))
+    app.include_router(inbox_views_router(authenticate))
+    app.include_router(inbox_follow_mail_router(authenticate))
+    app.include_router(inbox_contact_profiles_router(authenticate))
+    app.include_router(inbox_contact_segments_router(authenticate))
+    app.include_router(inbox_contact_consent_router(authenticate))
+    app.include_router(inbox_campaigns_router(authenticate))
+    app.include_router(inbox_contact_history_router(authenticate))
+    app.include_router(inbox_merges_router(authenticate))
+    app.include_router(inbox_transfers_router(authenticate))
+    app.include_router(inbox_teams_router(authenticate))
+    app.include_router(inbox_auto_routing_router(authenticate))
+    app.include_router(inbox_calendar_router(authenticate))
+    app.include_router(inbox_sla_router(authenticate))
+    app.include_router(inbox_escalations_router(authenticate))
+    app.include_router(inbox_rules_router(authenticate))
+    app.include_router(inbox_reports_router(authenticate))
+    app.include_router(inbox_reply_suggestions_router(authenticate))
+    app.include_router(inbox_auto_reply_router(authenticate))
+    app.include_router(web_chat_router(authenticate))
+    app.include_router(web_chat_feedback_router(authenticate))
+    app.include_router(help_articles_router(authenticate))
+    app.include_router(inbox_priorities_router(authenticate))
+    app.include_router(inbox_snoozes_router(authenticate))
     from .inbox_realtime import router as inbox_realtime_router
     app.include_router(inbox_realtime_router())
     # Fixed private account subroutes precede the management operation wildcard.

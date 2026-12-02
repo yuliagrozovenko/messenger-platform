@@ -237,7 +237,10 @@ test('cookie console returns to access management and applies changed workspace'
   await expect(page.getByRole('article', { name: 'Ключ Alpha integration', exact: true })).toBeVisible();
   await page.getByRole('combobox', { name: 'Выбрать пространство', exact: true }).selectOption(BETA);
   await expect(page.getByRole('article', { name: 'Ключ Beta integration', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Открыть кабинет →', exact: true }).click();
+  const messagesTab = page.getByRole('navigation', { name: 'Разделы кабинета' })
+    .getByRole('button', { name: 'Лаборатория сообщений', exact: true });
+  await messagesTab.click();
+  await expect(messagesTab).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('option', { name: 'Beta simulator', exact: true })).toHaveCount(1);
   const messages = state.requests.filter(item => item.path === '/v1/messages').at(-1)!;
   expect(messages.headers['x-workspace-id']).toBe(BETA);
@@ -310,7 +313,7 @@ test('MFA session renewal updates the outer console CSRF used by header logout',
   await page.getByLabel('Код аутентификатора', { exact: true }).fill('123456');
   await page.getByRole('button', { name: 'Подтвердить MFA', exact: true }).click();
   await expect(page.getByText('MFA включена. Сессия обновлена.', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'К сообщениям', exact: true }).click();
+  await page.getByRole('button', { name: 'Лаборатория сообщений', exact: true }).click();
   await page.getByRole('button', { name: 'Выйти', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Вход и регистрация', exact: true })).toBeVisible();
   expect(state.requests.find(item => item.path === '/v1/auth/logout')!.headers['x-csrf-token']).toBe('synthetic-renewed-csrf');

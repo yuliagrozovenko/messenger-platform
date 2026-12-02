@@ -20,6 +20,7 @@ from .inbox_models import connector_credentials, provider_inbox, delivery_eviden
 from .security import utcnow, verify_key
 from .webhook_policy import eligible_endpoints
 from .inbox import ensure_conversation, allocate_message_link
+from .telegram_test import TELEGRAM_BOT, telegram_test_available
 
 
 class IngressError(Exception):
@@ -79,6 +80,8 @@ def parse_connector_token(token):
 
 
 def require_enabled(connector_type, settings):
+    if connector_type == TELEGRAM_BOT and telegram_test_available(settings):
+        return
     if connector_type != "simulator" or settings.environment not in ("development", "test"):
         raise IngressError("connector_ingress_disabled")
 
@@ -124,24 +127,25 @@ async def authenticate_connector(session, token, settings, *, lock=False):
     return ConnectorGrant(credential_id, tenant_id, row["account_id"], row["generation"], row["connector_type"], row["grant_proof"])
 
 
-async def publish_event(session, grant, message, *, event_type, occurred_at, payload):
-    sequence = (await session.execute(update(m.accounts).where(m.accounts.c.id == grant.account_id)
+async def publish_event(session, message, *, generation, event_type, occurred_at, payload):
+    tenant_id, account_id = message["tenant_id"], message["account_id"]
+    sequence = (await session.execute(update(m.accounts).where(m.accounts.c.id == account_id)
         .values(next_sequence=m.accounts.c.next_sequence + 1).returning(m.accounts.c.next_sequence))).scalar_one()
     event_id = uuid4()
-    body = {"schema_version": "v1", "event_id": str(event_id), "workspace_id": str(grant.tenant_id),
-        "account_id": str(grant.account_id), "connection_generation": grant.generation,
+    body = {"schema_version": "v1", "event_id": str(event_id), "workspace_id": str(tenant_id),
+        "account_id": str(account_id), "connection_generation": generation,
         "event_type": event_type, "account_sequence": sequence, "occurred_at": occurred_at.isoformat(),
-        "received_at": utcnow().isoformat(), "synthetic": grant.connector_type == "simulator", "payload": payload}
-    await session.execute(insert(m.events).values(id=event_id, tenant_id=grant.tenant_id, account_id=grant.account_id,
+        "received_at": utcnow().isoformat(), "synthetic": message["synthetic"], "payload": payload}
+    await session.execute(insert(m.events).values(id=event_id, tenant_id=tenant_id, account_id=account_id,
         message_id=message["id"], sequence=sequence, event_type=event_type, body=body))
     endpoints = (await session.execute(select(m.webhook_endpoints.c.id).where(
-        m.webhook_endpoints.c.account_id == grant.account_id, eligible_endpoints()))).scalars()
+        m.webhook_endpoints.c.account_id == account_id, eligible_endpoints()))).scalars()
     for endpoint_id in endpoints:
-        await session.execute(insert(m.deliveries).values(id=uuid4(), tenant_id=grant.tenant_id,
-            account_id=grant.account_id, endpoint_id=endpoint_id, event_id=event_id, state="pending"))
+        await session.execute(insert(m.deliveries).values(id=uuid4(), tenant_id=tenant_id,
+            account_id=account_id, endpoint_id=endpoint_id, event_id=event_id, state="pending"))
 
 
-async def apply_incoming(session, grant, event, receipt_id):
+async def apply_incoming(session, grant, event, receipt_id, account, settings):
     existing = (await session.execute(select(m.messages).where(m.messages.c.account_id == grant.account_id,
         m.messages.c.direction == "inbound", m.messages.c.chat_id == event.provider_chat_id,
         m.messages.c.provider_message_id == event.provider_message_id))).mappings().first()
@@ -155,7 +159,8 @@ async def apply_incoming(session, grant, event, receipt_id):
         authenticated_incoming=True)
     from .inbox_realtime import append_refresh, prepare_stream
     realtime = await prepare_stream(session, grant.tenant_id, grant.account_id, synthetic=True)
-    linkage = await allocate_message_link(session, conversation, source=event.source, direction="inbound")
+    linkage = await allocate_message_link(session, conversation, source=event.source, direction="inbound",
+                                          incoming_text=event.text)
     message = (await session.execute(insert(m.messages).values(id=message_id, tenant_id=grant.tenant_id,
         account_id=grant.account_id, actor_origin="external_contact", direction="inbound", source=event.source,
         chat_id=event.provider_chat_id, destination_kind="chat", destination_id=event.provider_chat_id,
@@ -165,7 +170,10 @@ async def apply_incoming(session, grant, event, receipt_id):
     # History is persisted for explicit viewing. It triggers no live callbacks,
     # automatic responses, quota reservation, usage event, or event-log notification.
     if event.source == "live":
-        await publish_event(session, grant, message, event_type="message.received", occurred_at=event.occurred_at,
+        if conversation["last_inbound_live_sequence"] == 0:
+            from .inbox_auto_reply import queue_first_auto_reply
+            await queue_first_auto_reply(session, account, message, settings)
+        await publish_event(session, message, generation=grant.generation, event_type="message.received", occurred_at=event.occurred_at,
             payload={"message_id": str(message_id), "provider_message_id": event.provider_message_id,
                      "destination": {"chat_id": event.provider_chat_id}, "content": {"type": "text", "text": event.text},
                      "direction": "inbound", "source": "live", "receipt_id": str(receipt_id)})
@@ -228,19 +236,23 @@ async def apply_status(session, grant, event, receipt_id, settings):
     await session.execute(update(m.attempts).where(m.attempts.c.message_id == message["id"]).values(status=event.status, finished_at=utcnow()))
     from .billing_usage import settle_send
     await settle_send(session, grant.tenant_id, message["id"], committed=event.status != "failed")
-    await publish_event(session, grant, message, event_type="message.status_changed", occurred_at=event.occurred_at,
+    await publish_event(session, message, generation=grant.generation, event_type="message.status_changed", occurred_at=event.occurred_at,
         payload={"message_id": str(message["id"]), "status": event.status,
                  "provider_message_id": event.provider_message_id, "evidence_receipt_id": str(receipt_id), "source": "live"})
     await append_refresh(session, realtime, ("list", "thread", "attention"))
     return "processed", None, message["id"]
 
 
-async def ingest_event(engine, settings, token, event: IncomingText | StatusReceipt):
+async def ingest_event(engine, settings, token, event: IncomingText | StatusReceipt, *, connector_type="simulator"):
     tenant_id, _ = parse_connector_token(token)
     payload = event.model_dump(mode="json")
     payload_hash = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     async with tenant_session(engine, tenant_id) as session:
         grant = await authenticate_connector(session, token, settings)
+        if grant.connector_type != connector_type:
+            raise IngressError("invalid_connector_credential", 401)
+        if connector_type == TELEGRAM_BOT and (not isinstance(event, IncomingText) or event.source != "live"):
+            raise IngressError("invalid_provider_event", 422)
         # Same lock order as the worker: account before message. A generation
         # change and receipt processing cannot silently race under this boundary.
         account = (await session.execute(select(m.accounts).where(m.accounts.c.id == grant.account_id)
@@ -255,6 +267,8 @@ async def ingest_event(engine, settings, token, event: IncomingText | StatusRece
         if account["connector_type"] != grant.connector_type:
             raise IngressError("connector_identity_mismatch")
         if account["status"] in ("deleting", "deleted", "suspended"):
+            raise IngressError("account_ingress_disabled")
+        if connector_type == TELEGRAM_BOT and account["status"] != "connected":
             raise IngressError("account_ingress_disabled")
         existing = (await session.execute(select(provider_inbox).where(provider_inbox.c.account_id == grant.account_id,
             provider_inbox.c.generation == grant.generation, provider_inbox.c.connector_type == grant.connector_type,
@@ -272,7 +286,7 @@ async def ingest_event(engine, settings, token, event: IncomingText | StatusRece
             credential_id=grant.credential_id, provider_event_id=event.provider_event_id, event_kind=event.kind,
             payload_hash=payload_hash, payload=payload, state="received"))
         if isinstance(event, IncomingText):
-            state, code, message_id = await apply_incoming(session, grant, event, receipt_id)
+            state, code, message_id = await apply_incoming(session, grant, event, receipt_id, account, settings)
         else:
             state, code, message_id = await apply_status(session, grant, event, receipt_id, settings)
         await session.execute(update(provider_inbox).where(provider_inbox.c.id == receipt_id).values(
@@ -283,3 +297,14 @@ async def ingest_event(engine, settings, token, event: IncomingText | StatusRece
         await authenticate_connector(session, token, settings, lock=True)
     # Acknowledgement happens only after receipt + projection + events commit.
     return result
+
+
+async def ingest_telegram_update(engine, settings, token, body):
+    from messenger_contracts.telegram import TelegramContractError, read_update
+    try:
+        incoming = read_update(body)
+    except TelegramContractError as error:
+        raise IngressError(str(error), 422) from None
+    event = IncomingText(provider_event_id=str(incoming.update_id), provider_message_id=str(incoming.message_id),
+        provider_chat_id=str(incoming.chat_id), occurred_at=incoming.occurred_at, text=incoming.text)
+    return await ingest_event(engine, settings, token, event, connector_type=TELEGRAM_BOT)

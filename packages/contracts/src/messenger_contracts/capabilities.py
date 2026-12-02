@@ -7,7 +7,7 @@ FEATURES = (
 )
 
 
-def capabilities_for(connector: ConnectorType | str) -> ConnectorCapabilities:
+def capabilities_for(connector: ConnectorType | str, *, telegram_test=False) -> ConnectorCapabilities:
     connector = ConnectorType(connector)
     features = {
         feature: Capability(
@@ -28,12 +28,28 @@ def capabilities_for(connector: ConnectorType | str) -> ConnectorCapabilities:
             support=CapabilitySupport.SUPPORTED,
             evidence="Local synthetic provider_accepted/outcome_unknown/failed/expired results; never live delivery.",
         )
+    elif connector == ConnectorType.WEB_CHAT:
+        availability = "hosted"
+        features = {feature: Capability(support=CapabilitySupport.UNSUPPORTED,
+            evidence="The hosted chat exchanges text.", checked_on="2026-12-01") for feature in FEATURES}
+        for feature in ("onboarding", "send_text", "receive_text"):
+            features[feature] = Capability(support=CapabilitySupport.SUPPORTED,
+                evidence="A published hosted chat links a visitor session to an Inbox conversation.",
+                checked_on="2026-12-01")
     elif connector == ConnectorType.MAX_BOT_API:
         availability = "prototype"
         features["onboarding"] = Capability(
             support=CapabilitySupport.PARTIAL,
             evidence="Identity GET /me prototype with TLS and mock transport tests; no live credentials tested. https://dev.max.ru/docs-api/methods/GET/me",
         )
+    elif connector == ConnectorType.TELEGRAM_BOT_API and telegram_test:
+        availability = "simulator_only"
+        features = {feature: Capability(support=CapabilitySupport.UNSUPPORTED,
+            evidence="The sandbox exchanges synthetic text in private chats.", checked_on="2026-12-02") for feature in FEATURES}
+        for feature in ("onboarding", "send_text", "receive_text"):
+            features[feature] = Capability(support=CapabilitySupport.SUPPORTED,
+                evidence="A synthetic Telegram account uses Bot API text envelopes and the durable Inbox queue.",
+                checked_on="2026-12-02")
     elif connector == ConnectorType.MAX_OPEN_CLIENT:
         features["onboarding"] = Capability(
             support=CapabilitySupport.UNSUPPORTED,
@@ -44,6 +60,6 @@ def capabilities_for(connector: ConnectorType | str) -> ConnectorCapabilities:
     return ConnectorCapabilities(
         connector_type=connector,
         availability=availability,
-        synthetic=connector == ConnectorType.SIMULATOR,
+        synthetic=connector in (ConnectorType.SIMULATOR, ConnectorType.TELEGRAM_BOT_API),
         features=features,
     )

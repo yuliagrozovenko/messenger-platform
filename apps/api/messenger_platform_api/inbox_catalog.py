@@ -183,13 +183,27 @@ async def _locator(auth, table, identifier):
     return row.account_id
 
 
-def _reply_select():
+def current_saved_replies():
     return select(ic.saved_replies, ic.saved_reply_revisions.c.title, ic.saved_reply_revisions.c.body,
         ic.saved_reply_revisions.c.body_expires_at, ic.saved_reply_revisions.c.body_purged_at).join(
         ic.saved_reply_revisions, (ic.saved_reply_revisions.c.tenant_id == ic.saved_replies.c.tenant_id)
         & (ic.saved_reply_revisions.c.account_id == ic.saved_replies.c.account_id)
         & (ic.saved_reply_revisions.c.saved_reply_id == ic.saved_replies.c.id)
         & (ic.saved_reply_revisions.c.version == ic.saved_replies.c.version))
+
+
+def retained_reply_content(query):
+    revision = ic.saved_reply_revisions.c
+    return query.where(revision.body_purged_at.is_(None), revision.body_expires_at.is_(None)
+                       | (revision.body_expires_at > func.clock_timestamp()))
+
+
+def catalog_provenance(ctx):
+    # Account catalog rows use the database's durable connector provenance.
+    # Hosted demo message and refresh events keep their environment-based flag.
+    if ctx.object is not None:
+        return ctx.object["synthetic"]
+    return ctx.account["connector_type"] != "web_chat" and ctx.synthetic
 
 
 def router(authenticate):
@@ -254,7 +268,7 @@ def router(authenticate):
                 await reserve_resources(ctx, 0, {"labels": 1})
                 await ctx.session.execute(insert(ic.labels).values(id=identifier, tenant_id=auth.tenant_id,
                     account_id=account_id, name=body.name, name_key=name_key, color=body.color, version=version,
-                    creator_user_id=auth.user_id, creator_membership_id=ctx.member["id"], synthetic=ctx.synthetic))
+                    creator_user_id=auth.user_id, creator_membership_id=ctx.member["id"], synthetic=catalog_provenance(ctx)))
             else:
                 version = existing["version"] + 1
                 if action == "label_archive":
@@ -361,14 +375,12 @@ def router(authenticate):
             from .inbox_search import _query_budget
             await _query_budget(auth.session)
         query_hash = fingerprint("saved_replies", account_id=str(account_id), archived=archived, q=q)
-        query = _reply_select().where(ic.saved_replies.c.tenant_id == auth.tenant_id,
+        query = current_saved_replies().where(ic.saved_replies.c.tenant_id == auth.tenant_id,
             ic.saved_replies.c.account_id == account_id,
             ic.saved_replies.c.archived_at.is_not(None) if archived else ic.saved_replies.c.archived_at.is_(None))
         if q:
-            query = query.where(ic.saved_reply_revisions.c.search_vector.op("@@")(
-                func.plainto_tsquery(literal_column("'simple'::regconfig"), q)), ic.saved_reply_revisions.c.body_purged_at.is_(None),
-                (ic.saved_reply_revisions.c.body_expires_at.is_(None))
-                | (ic.saved_reply_revisions.c.body_expires_at > func.clock_timestamp()))
+            query = retained_reply_content(query).where(ic.saved_reply_revisions.c.search_vector.op("@@")(
+                func.plainto_tsquery(literal_column("'simple'::regconfig"), q)))
         if cursor:
             query = query.where(tuple_(ic.saved_replies.c.created_at, ic.saved_replies.c.id)
                 < parse_cursor(cursor, query_hash))
@@ -385,7 +397,7 @@ def router(authenticate):
     async def saved_reply(reply_id: UUID, request: Request, auth=Depends(authenticate)):
         account_id = await _locator(auth, ic.saved_replies, reply_id)
         key, member = await catalog_read_scope(auth, request, account_id)
-        row = (await auth.session.execute(_reply_select().where(ic.saved_replies.c.tenant_id == auth.tenant_id,
+        row = (await auth.session.execute(current_saved_replies().where(ic.saved_replies.c.tenant_id == auth.tenant_id,
             ic.saved_replies.c.account_id == account_id, ic.saved_replies.c.id == reply_id))).mappings().one()
         await read_deadlines(auth, request, key, member)
         now = await auth.session.scalar(select(func.clock_timestamp()))
@@ -414,12 +426,13 @@ def router(authenticate):
             title, content = (None, None) if action == "saved_reply_archive" else (body.title, body.body)
             payload = json.dumps([title, content], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             payload_bytes = 0 if content is None else len(title.encode("utf-8")) + len(content.encode("utf-8"))
+            synthetic = catalog_provenance(ctx)
             await reserve_resources(ctx, payload_bytes,
                 {"revisions": 1, "saved_replies": 1} if existing is None else {"revisions": 1})
             if existing is None:
                 await ctx.session.execute(insert(ic.saved_replies).values(id=identifier, tenant_id=auth.tenant_id,
                     account_id=account_id, version=version, creator_user_id=auth.user_id,
-                    creator_membership_id=ctx.member["id"], synthetic=ctx.synthetic))
+                    creator_membership_id=ctx.member["id"], synthetic=synthetic))
             else:
                 await ctx.session.execute(update(ic.saved_replies).where(ic.saved_replies.c.id == identifier,
                     ic.saved_replies.c.tenant_id == auth.tenant_id).values(version=version, updated_at=ctx.now,
@@ -429,7 +442,7 @@ def router(authenticate):
                 action=action.removeprefix("saved_reply_"), title=title, body=content,
                 actor_user_id=auth.user_id, actor_membership_id=ctx.member["id"], actor_session_id=auth.session_id,
                 original_content_bytes=payload_bytes, content_hash=hashlib.sha256(payload).hexdigest(),
-                occurred_at=ctx.now, synthetic=ctx.synthetic))
+                occurred_at=ctx.now, synthetic=synthetic))
             response = {"saved_reply": {"id": str(identifier), "account_id": str(account_id), "version": version}}
             await record_change(ctx, action, idem, body, response, saved_reply_id=identifier, object_version=version)
             await finish_change(ctx)

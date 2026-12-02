@@ -1,0 +1,77 @@
+.visitor-chat {
+  max-width: 720px;
+  width: calc(100% - 32px);
+  margin: clamp(16px, 5vh, 60px) auto;
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+}
+.visitor-chat-header { padding: 20px 24px; background: var(--raised); border-bottom: 1px solid var(--line); }
+.visitor-chat-header > span { font-size: 13px; color: var(--muted); }
+.visitor-chat-header h1 { margin: 4px 0 0; font-size: clamp(24px, 4vw, 32px); overflow-wrap: anywhere; }
+.visitor-chat-thread { padding: 24px; min-height: 240px; max-height: 52vh; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.visitor-chat-empty { margin: auto; color: var(--muted); }
+.visitor-chat-message { align-self: flex-start; max-width: min(88%, 520px); padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--raised); }
+.visitor-chat-message.inbound { align-self: flex-end; background: var(--accent-tint); }
+.visitor-chat-message div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: 12px; color: var(--muted); }
+.visitor-chat-message p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.visitor-chat-compose { padding: 16px 24px 24px; border-top: 1px solid var(--line); }
+.visitor-chat-compose label { margin-bottom: 12px; }
+.visitor-chat-compose button { width: auto; min-width: 120px; }
+.visitor-chat-compose [role="alert"], .visitor-chat-feedback [role="alert"] { color: var(--danger); }
+.visitor-chat-notice { margin: 0; padding: 32px 24px; }
+.visitor-chat-feedback { margin: 0 24px 16px; padding: 16px; border: 1px solid var(--line); background: var(--raised); border-radius: var(--radius-control); }
+.visitor-chat-feedback p { margin: 0; }
+.visitor-chat-feedback [role="alert"] { margin-top: 8px; }
+.visitor-chat-feedback fieldset { margin: 0; padding: 0; border: 0; }
+.visitor-chat-feedback legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+.visitor-chat-rating-scale { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; width: min(100%, 256px); }
+.visitor-chat-rating-scale label { margin: 0; cursor: pointer; }
+.visitor-chat-rating-scale input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+.visitor-chat-rating-scale span { display: grid; place-items: center; min-height: 44px; border: 1px solid var(--control-line); border-radius: var(--radius-control); background: var(--panel); color: var(--accent); font-weight: 500; }
+.visitor-chat-rating-scale input:checked + span { background: var(--accent); border-color: var(--accent); color: white; }
+.visitor-chat-rating-scale input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 3px; }
+.visitor-chat-rating-scale input:disabled + span { opacity: .7; cursor: default; }
+.visitor-chat-rating-labels { display: flex; justify-content: space-between; width: min(100%, 256px); margin: 4px 0 12px; color: var(--muted); font-size: 12px; }
+.visitor-chat-feedback button { width: auto; }
+
+.visitor-support-nav { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+.visitor-support-link { display: inline-block; padding: 8px 12px; color: var(--secondary-ink); background: var(--panel); border: 1px solid var(--control-line); border-radius: var(--radius-control); font-size: 13px; font-weight: 500; }
+.visitor-support-link:hover { background: var(--accent-tint); color: var(--accent); }
+.visitor-chat-earlier { padding: 12px 24px 0; }
+
+.visitor-help { max-width: 860px; }
+.visitor-help-content { padding: clamp(16px, 4vw, 24px); }
+.visitor-help-back { color: var(--accent); }
+.visitor-help-back:hover { text-decoration: underline; }
+.visitor-help-search { display: flex; align-items: end; gap: 8px; }
+.visitor-help-search label { flex: 1; min-width: 0; margin: 0; }
+.visitor-help-search button { width: auto; min-height: 40px; }
+.visitor-help-list { list-style: none; margin: 20px 0 0; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-control); }
+.visitor-help-list li + li { border-top: 1px solid var(--line); }
+.visitor-help-list a { display: grid; gap: 4px; padding: 16px; color: var(--ink); overflow-wrap: anywhere; }
+.visitor-help-list a:hover { background: var(--accent-tint); }
+.visitor-help-list span { color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.visitor-help-article h2 { font-size: clamp(22px, 4vw, 28px); margin: 20px 0 12px; overflow-wrap: anywhere; }
+.visitor-help-article p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+
+.visitor-portal-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.visitor-portal-toolbar p { margin: 0; max-width: 46ch; color: var(--muted); }
+.visitor-portal-create { display: inline-block; padding: 8px 12px; color: white; background: var(--accent); border-radius: var(--radius-control); font-weight: 500; }
+.visitor-portal-create:hover { background: var(--accent-hover); }
+.visitor-portal-empty { margin: 20px 0 0; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-control); color: var(--muted); }
+.visitor-portal-list .visitor-portal-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.visitor-request-status, .visitor-portal-list .visitor-request-status, .visitor-chat-header .visitor-request-status {
+  display: inline-block; width: fit-content; padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: 500;
+  color: var(--info); background: var(--info-tint);
+}
+.visitor-portal-list .visitor-request-status.resolved, .visitor-chat-header .visitor-request-status.resolved { color: var(--success); background: var(--success-tint); }
+.visitor-chat-header .visitor-request-status { margin-top: 8px; }
+
+@media (max-width: 750px) {
+  .visitor-chat { margin: 12px auto; }
+  .visitor-chat-header, .visitor-chat-thread, .visitor-chat-compose, .visitor-chat-earlier { padding-inline: 16px; }
+  .visitor-chat-feedback { margin-inline: 16px; }
+}

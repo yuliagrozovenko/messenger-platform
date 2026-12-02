@@ -2,6 +2,45 @@ import { test, expect } from '@playwright/test';
 import { ACCOUNT, SECOND, THREAD, OTHER, NOTE, MEMBER, COLLEAGUE, USER, CSRF, LABEL, REPLY, TIME, collaborationBackend, message, note, openInbox, openNotes, notePanel, mutations } from './inbox-collaboration-fixture';
 
 test.use({ timezoneId: 'UTC' });
+
+test('quarantine removal confirms the short receipt after a lost response and hides its tombstone', async ({ page }) => {
+  const { state } = await collaborationBackend(page);
+  Object.assign(state.thread, { media_uploads_available: true });
+  const id = '29292929-2929-4292-8929-292929292929';
+  const file = { upload_id: id, account_id: ACCOUNT, conversation_id: THREAD, display_filename: 'Synthetic list.txt',
+    declared_bytes: 12, declared_mime: 'text/plain', plaintext_sha256: 'a'.repeat(64), created_at: TIME };
+  const keys: string[] = [];
+  let deleted = false;
+  await page.route(`**/v1/conversations/${THREAD}/media?**`, async route => {
+    expect(route.request().headers()['x-mp-bootstrap']).toBe('1');
+    const item = { ...file, state: deleted ? 'deleted' : 'quarantined', version: deleted ? 3 : 2,
+      allowed_actions: deleted ? [] : ['delete'] };
+    return route.fulfill({ json: { items: [item], next_cursor: null } });
+  });
+  await page.route(`**/v1/media/${id}`, async route => {
+    const request = route.request();
+    expect(request.method()).toBe('DELETE');
+    expect(request.postDataJSON()).toEqual({ expected_version: 2 });
+    keys.push(request.headers()['idempotency-key']);
+    if (!deleted) { deleted = true; return route.abort('failed'); }
+    return route.fulfill({ json: { upload_id: id, state: 'deleted', version: 3, deleted_at: TIME,
+      payload_expires_at: TIME, allowed_actions: [] } });
+  });
+
+  await openInbox(page);
+  const panel = page.getByRole('region', { name: 'Файлы в карантине', exact: true });
+  await panel.getByRole('button', { name: 'Файлы в карантине', exact: true }).click();
+  await panel.getByRole('button', { name: `Удалить ${file.display_filename}`, exact: true }).click();
+  await page.getByRole('dialog', { name: 'Удалить файл из карантина?', exact: true })
+    .getByRole('button', { name: 'Подтвердить действие', exact: true }).click();
+  await panel.getByRole('button', { name: 'Повторить запрос', exact: true }).click();
+  await expect(panel.getByRole('status')).toContainText('Файл удалён из списка.');
+  await expect(panel.getByRole('listitem')).toHaveCount(0);
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toMatch(/^[a-f0-9-]{36}$/);
+  expect(keys[1]).toBe(keys[0]);
+});
+
 test('StrictMode replacement reads make initial private tools usable while the polling clock is paused', async ({ page }) => {
   await page.clock.install({ time: new Date(TIME) }); await page.clock.pauseAt(new Date(Date.parse(TIME) + 1000)); const { state } = await collaborationBackend(page); await openInbox(page);
   await openNotes(page); await expect(notePanel(page)).toContainText('Внутренних заметок нет.'); await expect(notePanel(page).getByRole('button', { name: 'Добавить заметку', exact: true })).toBeDisabled();

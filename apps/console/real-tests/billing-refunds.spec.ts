@@ -308,7 +308,7 @@ test('real synthetic refunds and disputes keep durable money evidence, explicit 
     // independent provider object tables for root's actual encrypted restore.
     // Only safe financial pages are exported; all auth/factor dialogs are closed.
     await expect(confirmation(rubPage)).toHaveCount(0);
-    await expect(rubPage.getByRole('heading', { name: 'Пользователь и рабочие пространства', exact: true })).toHaveCount(0);
+    await expect(rubPage.getByRole('heading', { name: 'Управление пространством', exact: true })).toHaveCount(0);
     await expect(rubPage.locator('input[type=password]')).toHaveCount(0);
     await expect(rubPage.getByRole('region', { name: 'Состояние подписки', exact: true })).toContainText('Приостановлена');
     expect(await rubPage.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0]);

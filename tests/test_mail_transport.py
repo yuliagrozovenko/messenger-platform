@@ -92,6 +92,35 @@ def test_smtp_invalid_environment_value_is_a_safe_error(monkeypatch):
     assert str(result.value) == "smtp_configuration_invalid"
 
 
+@pytest.mark.parametrize(("locale", "subject"), [("ru", "Новые сообщения в Inbox"), ("en", "New messages in Inbox")])
+async def test_follow_summary_renders_a_link_with_stable_message_id(monkeypatch, locale, subject):
+    received = []
+
+    class CaptureSMTP:
+        def __init__(self, *args, **kwargs):
+            assert kwargs["context"].check_hostname
+
+        def set_debuglevel(self, value):
+            assert value == 0
+
+        def send_message(self, message, *, from_addr, to_addrs):
+            assert from_addr == "platform@example.com" and to_addrs == ["synthetic@example.com"]
+            received.append(message)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(mail, "_DeadlineSMTP", CaptureSMTP)
+    transport = mail.SMTPMailTransport(config(), enabled=True)
+    identifier = uuid4()
+    url = "https://console.example.com/?workspace=synthetic&account=synthetic&view=inbox"
+    await transport.send(identifier, {"recipient": "synthetic@example.com", "purpose": "inbox_follow_mail",
+                                      "locale": locale, "inbox_url": url})
+    assert len(received) == 1
+    assert received[0]["Subject"] == subject and received[0]["Message-ID"] == f"<{identifier}@example.com>"
+    assert received[0].get_content().splitlines()[-1] == url
+
+
 class Clock:
     value = 0
 
