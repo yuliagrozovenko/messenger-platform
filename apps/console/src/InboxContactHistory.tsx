@@ -21,6 +21,7 @@ export default function InboxContactHistory({ lang, account, contact, current, r
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [paged, setPaged] = useState(false);
   const pending = useRef(false);
 
   async function load(cursor: string | null, background = false) {
@@ -38,6 +39,7 @@ export default function InboxContactHistory({ lang, account, contact, current, r
       const items = data.items;
       setEntries(prior => cursor ? [...new Map([...(prior ?? []), ...items].map(item => [item.id, item])).values()] : items);
       setNext(data.next_cursor);
+      setPaged(Boolean(cursor));
       panel.clearError();
     } catch (failure) {
       panel.fail(failure);
@@ -47,7 +49,8 @@ export default function InboxContactHistory({ lang, account, contact, current, r
     }
   }
 
-  useInboxRefresh(['list'], () => load(null, true), open, !busy);
+  // Keep the older pages in view until the operator explicitly reloads history.
+  useInboxRefresh(['list'], () => load(null, true), open && !paged, !busy);
   const title = t('История обращений', 'Conversation history');
   return <div className="inbox-contact-history">
     <button className="secondary" type="button" aria-expanded={open} onClick={() => {

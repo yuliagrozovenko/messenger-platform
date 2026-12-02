@@ -225,6 +225,7 @@ test('contact card appears for an authorized detail and clears on account change
 
 test('a contact can be linked to a chat and its previous conversation opened from the card', async ({ page }) => {
   const { state } = await collaborationBackend(page, 'owner');
+  await page.clock.install();
   const contactId = '77777777-7777-4777-8777-777777777779';
   const contact = { id: contactId, account_id: ACCOUNT, provider_user_id: 'demo-alina',
     identity_evidence: 'requested_destination', created_at: TIME };
@@ -264,6 +265,17 @@ test('a contact can be linked to a chat and its previous conversation opened fro
   await expect(history).toContainText('Текущий диалог');
   await history.getByRole('button', { name: 'Ранние диалоги', exact: true }).click();
   await expect(history).toContainText('Решён');
+  const listTick = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/v1/conversations' && url.searchParams.get('account_id') === ACCOUNT
+      && response.request().headers()['x-mp-background'] === '1';
+  });
+  await page.clock.fastForward(6000);
+  await listTick;
+  await expect(history).toContainText('Решён');
+  await history.getByRole('button', { name: 'Обновить историю', exact: true }).click();
+  await expect(history).not.toContainText('Решён');
+  await history.getByRole('button', { name: 'Ранние диалоги', exact: true }).click();
   await history.getByRole('button', { name: 'Открыть диалог', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'user:demo-alina', exact: true })).toBeVisible();
 });
