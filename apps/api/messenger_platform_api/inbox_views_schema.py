@@ -8,6 +8,7 @@ TABLE = f"{SCHEMA}.saved_views"
 FAVORITES = f"{SCHEMA}.favorites"
 CONTACT_PROFILES = f"{SCHEMA}.contact_profiles"
 CONTACT_SEGMENTS = f"{SCHEMA}.contact_segments"
+CONTACT_CONSENTS = f"{SCHEMA}.contact_campaign_consents"
 PRIORITIES = f"{SCHEMA}.conversation_priorities"
 SNOOZES = f"{SCHEMA}.conversation_snoozes"
 CONTACT_LINKS = f"{SCHEMA}.conversation_contact_links"
@@ -180,6 +181,39 @@ async def install(url: str, runtime_role: str) -> None:
                 await connection.exec_driver_sql(
                     f"CREATE POLICY segment_scope ON {CONTACT_SEGMENTS} USING ({segment_scope}) WITH CHECK ({segment_scope})")
                 await connection.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON {CONTACT_SEGMENTS} TO "{runtime_role}"')
+            consents_exist = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{CONTACT_CONSENTS}') IS NOT NULL")).scalar_one()
+            if not consents_exist:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {CONTACT_CONSENTS} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        contact_id uuid NOT NULL,
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        status text NOT NULL CHECK (status IN ('granted', 'withdrawn')),
+                        source text CHECK (source IN ('conversation', 'form', 'written')),
+                        reference text CHECK (char_length(btrim(reference)) BETWEEN 1 AND 200),
+                        recorded_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+                        actor_membership_id uuid NOT NULL,
+                        actor_user_id uuid NOT NULL,
+                        synthetic boolean NOT NULL,
+                        CHECK (status<>'granted' OR (source IS NOT NULL AND reference IS NOT NULL)),
+                        PRIMARY KEY (tenant_id, account_id, contact_id, version),
+                        FOREIGN KEY (tenant_id, account_id, contact_id)
+                            REFERENCES public.contacts (tenant_id, account_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, actor_membership_id, actor_user_id)
+                            REFERENCES public.memberships (tenant_id, id, user_id)
+                    )
+                """)
+                consent_scope = """tenant_id=NULLIF(current_setting('app.tenant_id', true), '')::uuid
+                    AND account_id=NULLIF(current_setting('app.contact_consent_account', true), '')::uuid"""
+                await connection.exec_driver_sql(f"ALTER TABLE {CONTACT_CONSENTS} ENABLE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(f"ALTER TABLE {CONTACT_CONSENTS} FORCE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY consent_read ON {CONTACT_CONSENTS} FOR SELECT USING ({consent_scope})")
+                await connection.exec_driver_sql(
+                    f"CREATE POLICY consent_append ON {CONTACT_CONSENTS} FOR INSERT WITH CHECK ({consent_scope})")
+                await connection.exec_driver_sql(f'GRANT SELECT, INSERT ON {CONTACT_CONSENTS} TO "{runtime_role}"')
             priorities_exist = (await connection.exec_driver_sql(
                 f"SELECT to_regclass('{PRIORITIES}') IS NOT NULL")).scalar_one()
             if not priorities_exist:

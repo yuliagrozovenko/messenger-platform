@@ -20,6 +20,7 @@ import InboxAutoReply from './InboxAutoReply';
 import InboxWebChat from './InboxWebChat';
 import InboxHelpArticles from './InboxHelpArticles';
 import InboxContactSegments from './InboxContactSegments';
+import InboxContactConsent from './InboxContactConsent';
 import InboxCalendar from './InboxCalendar';
 import InboxRoutingRules, { parseRoutingRuleHit, RoutingRuleEvent, type RoutingRuleHit } from './InboxRoutingRules';
 import { FirstReplyBadge, firstReplyRefreshDelay, parseFirstReply, type FirstReply } from './InboxFirstReply';
@@ -627,7 +628,7 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
     {canPublishWebChat && helpArticlesOpen && !blocked && <InboxHelpArticles lang={lang} workspace={workspace}
       account={account} request={accountRequest} />}
     {canManageAccount && contactSegmentsOpen && account && !blocked && <InboxContactSegments lang={lang}
-      account={account} request={accountRequest} />}
+      account={account} request={accountRequest} formatDate={date} />}
     {teamsAvailable && calendarOpen && !blocked && <InboxCalendar lang={lang} account={account}
       request={accountRequest} firstReplyAvailable={firstReplyAvailable}
       escalationTeams={escalationAvailable ? teams.directory?.items ?? [] : undefined} />}
@@ -686,6 +687,8 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
         </dl>
         <InboxContactProfile key={detail.contact.id} lang={lang} account={account}
           contact={detail.contact.id} request={privateRequest} />
+        {canManageAccount && <InboxContactConsent key={`consent:${detail.contact.id}`} lang={lang} account={account}
+          contact={detail.contact.id} request={privateRequest} formatDate={date} />}
         <InboxContactHistory key={`${detail.id}:${detail.contact.id}`} lang={lang} account={account} contact={detail.contact.id}
           current={detail.id} request={privateRequest} formatDate={date} onOpen={openPrivateThread}
           disabled={busy || blocked || Boolean(retry)} />

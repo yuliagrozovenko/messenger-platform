@@ -12,8 +12,9 @@
 .inbox-segment-members { border-top: 1px solid #e6e8f1; padding-top: 14px; margin-top: 16px; }
 .inbox-segment-members h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
 .inbox-segment-members h4 span { border-radius: 12px; padding: 3px 8px; background: #e8f4ef; color: #1d5e4d; font-size: 12px; }
-.inbox-segment-members li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px;
+.inbox-segment-contact-list > li { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
   padding: 10px 8px; border-bottom: 1px solid #e6e8f1; overflow-wrap: anywhere; }
+.inbox-segment-consent-cell { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; }
 .inbox-segment-members small { display: block; margin-top: 3px; color: #626985; }
 .inbox-segment-members button { width: auto; }
 @media (max-width: 700px) {

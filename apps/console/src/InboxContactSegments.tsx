@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import InboxContactConsent, { consentLabel, isConsentStatus, type ConsentStatus } from './InboxContactConsent';
 import { date, integer, nullableDate, plain, record, text, Unconfirmed, usePrivatePanel, uuid, type PrivateRequest } from './inboxPrivate';
 import { useInboxRefresh } from './inboxRefresh';
 import './InboxContactSegments.css';
@@ -6,14 +7,15 @@ import './InboxContactSegments.css';
 type Identity = 'requested_destination' | 'authenticated_incoming';
 type Sample = 'all' | 'live' | 'synthetic';
 type Filters = { query: string; organization: string; attribute: { label: string; value: string } | null;
-  identity: Identity | null; sample: Sample };
+  identity: Identity | null; sample: Sample; consent: ConsentStatus | null };
 type Segment = { id: string; name: string; filters: Filters; version: number; archived_at: string | null; updated_at: string };
-type Contact = { id: string; provider_user_id: string; name: string; organization: string; identity: Identity; synthetic: boolean; created_at: string };
-type Members = { total: number; items: Contact[]; next_cursor: string | null };
+type Contact = { id: string; provider_user_id: string; name: string; organization: string; identity: Identity;
+  synthetic: boolean; created_at: string; consent: ConsentStatus };
+type Members = { total: number; with_consent: number; consent_available: boolean; items: Contact[]; next_cursor: string | null };
 type Preview = Members & { segment: Segment | null };
 type Editor = { name: string; query: string; organization: string; attributeLabel: string; attributeValue: string;
-  identity: Identity | ''; sample: Sample };
-const emptyFilters: Filters = { query: '', organization: '', attribute: null, identity: null, sample: 'all' };
+  identity: Identity | ''; sample: Sample; consent: ConsentStatus | '' };
+const emptyFilters: Filters = { query: '', organization: '', attribute: null, identity: null, sample: 'all', consent: null };
 
 function isIdentity(value: unknown): value is Identity { return value === 'requested_destination' || value === 'authenticated_incoming'; }
 
@@ -21,6 +23,7 @@ function isFilters(value: unknown): value is Filters {
   return record(value) && text(value.query, 120) && text(value.organization, 120)
     && (value.identity === null || isIdentity(value.identity))
     && (value.sample === 'all' || value.sample === 'live' || value.sample === 'synthetic')
+    && (value.consent === null || isConsentStatus(value.consent))
     && (value.attribute === null || (record(value.attribute) && text(value.attribute.label, 60) && text(value.attribute.value, 160)));
 }
 
@@ -31,19 +34,22 @@ function isSegment(value: unknown): value is Segment {
 
 function isContact(value: unknown): value is Contact {
   return record(value) && uuid(value.id) && text(value.provider_user_id, 512) && text(value.name, 120)
-    && text(value.organization, 120) && isIdentity(value.identity) && typeof value.synthetic === 'boolean' && date(value.created_at);
+    && text(value.organization, 120) && isIdentity(value.identity) && typeof value.synthetic === 'boolean'
+    && date(value.created_at) && isConsentStatus(value.consent);
 }
 
 function readMembers(value: unknown, account: string, segment: Segment | null): Members {
   if (!record(value) || value.account_id !== account || value.segment_id !== (segment?.id ?? null)
     || value.version !== (segment?.version ?? null) || !integer(value.total) || !Array.isArray(value.items)
+    || !integer(value.with_consent) || value.with_consent > value.total || typeof value.consent_available !== 'boolean'
     || value.items.length > 30 || value.items.length > value.total || !value.items.every(isContact)
     || (value.next_cursor !== null && (!text(value.next_cursor, 512) || !value.next_cursor))) throw new Unconfirmed();
-  return { total: value.total, items: value.items, next_cursor: value.next_cursor };
+  return { total: value.total, with_consent: value.with_consent, consent_available: value.consent_available,
+    items: value.items, next_cursor: value.next_cursor };
 }
 
-export default function InboxContactSegments({ account, lang, request }: {
-  account: string; lang: 'ru' | 'en'; request: PrivateRequest;
+export default function InboxContactSegments({ account, lang, request, formatDate }: {
+  account: string; lang: 'ru' | 'en'; request: PrivateRequest; formatDate: (value: string) => string;
 }) {
   const t = (ru: string, en: string) => lang === 'ru' ? ru : en;
   const panel = usePrivatePanel(request);
@@ -53,6 +59,7 @@ export default function InboxContactSegments({ account, lang, request }: {
   const [selected, setSelected] = useState<Segment | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [consentTarget, setConsentTarget] = useState<string | null>(null);
   const [archive, setArchive] = useState(false);
   const [notice, setNotice] = useState('');
   const path = `/v1/accounts/${account}/inbox-contact-segments`;
@@ -85,13 +92,14 @@ export default function InboxContactSegments({ account, lang, request }: {
     setSelected(item);
     setEditor({ name: item.name, query: item.filters.query, organization: item.filters.organization,
       attributeLabel: item.filters.attribute?.label ?? '', attributeValue: item.filters.attribute?.value ?? '',
-      identity: item.filters.identity ?? '', sample: item.filters.sample });
+      identity: item.filters.identity ?? '', sample: item.filters.sample, consent: item.filters.consent ?? '' });
     setPreview(null);
+    setConsentTarget(null);
   }
 
   function edit<Key extends keyof Editor>(key: Key, value: Editor[Key]) {
     setEditor(previous => previous && { ...previous, [key]: value });
-    if (key !== 'name') setPreview(null);
+    if (key !== 'name') { setPreview(null); setConsentTarget(null); }
     setNotice('');
   }
 
@@ -99,7 +107,7 @@ export default function InboxContactSegments({ account, lang, request }: {
   const attributeValue = editor?.attributeValue.trim() ?? '';
   const completeAttribute = Boolean(attributeLabel) === Boolean(attributeValue);
   const filters: Filters = editor ? { query: editor.query.trim(), organization: editor.organization.trim(),
-    identity: editor.identity || null, sample: editor.sample,
+    identity: editor.identity || null, sample: editor.sample, consent: editor.consent || null,
     attribute: attributeLabel && attributeValue ? { label: attributeLabel, value: attributeValue } : null } : emptyFilters;
   const canEdit = !busy && selected !== null && selected.version < Number.MAX_SAFE_INTEGER;
 
@@ -110,6 +118,17 @@ export default function InboxContactSegments({ account, lang, request }: {
     const page = readMembers(raw, account, segment);
     setPreview(previous => ({ ...page, segment, items: cursor
       ? [...new Map([...(previous?.items ?? []), ...page.items].map(item => [item.id, item])).values()] : page.items }));
+  }
+
+  function refreshConsent(status: ConsentStatus) {
+    if (!preview) return;
+    if (pending.current) { setPreview(null); setConsentTarget(null); return; }
+    void perform(async () => {
+      await loadMembers(preview.segment);
+      if (editor?.consent && status !== editor.consent) {
+        setNotice(t('Состав сегмента обновлён.', 'Segment membership updated.'));
+      }
+    }, true);
   }
 
   function save(archiveChange?: boolean) {
@@ -190,6 +209,16 @@ export default function InboxContactSegments({ account, lang, request }: {
           <label>{t('Значение поля', 'Field value')}
             <input maxLength={160} value={editor.attributeValue} disabled={!canEdit} onChange={event => edit('attributeValue', event.target.value)} />
           </label>
+          <label>{t('Согласие на рассылки', 'Campaign consent')}
+            <select value={editor.consent} disabled={!canEdit} onChange={event => {
+              const next = event.target.value;
+              edit('consent', isConsentStatus(next) ? next : '');
+            }}>
+              <option value="">{t('Любой статус', 'Any status')}</option>
+              {(['granted', 'withdrawn', 'unknown'] as const).map(value =>
+                <option key={value} value={value}>{consentLabel(value, lang)}</option>)}
+            </select>
+          </label>
           {!completeAttribute && <p className="muted small inbox-segment-wide">{t('Укажите поле профиля и его значение.',
             'Enter a profile field and its value.')}</p>}
           <div className="inbox-private-actions inbox-segment-wide">
@@ -204,11 +233,27 @@ export default function InboxContactSegments({ account, lang, request }: {
         </form>
         {preview && <section className="inbox-segment-members" aria-label={t('Состав сегмента', 'Segment members')}>
           <h4>{t('Состав сегмента', 'Segment members')} <span>{number.format(preview.total)}</span></h4>
+          {preview.consent_available && <p className="muted small">
+            {t('С согласием на рассылки', 'With campaign consent')} · {number.format(preview.with_consent)}
+          </p>}
           {!preview.items.length ? <p className="muted">{t('Контакты по этим фильтрам не найдены.', 'No contacts match these filters.')}</p>
-            : <ul>
+            : <ul className="inbox-segment-contact-list">
               {preview.items.map(item => <li key={item.id}>
                 <div><strong>{item.name || item.provider_user_id}</strong>{item.name && <small>{item.provider_user_id}</small>}</div>
                 <div>{item.organization || '—'}{item.synthetic && <small>{t('Демо-контакт', 'Demo contact')}</small>}</div>
+                {preview.consent_available && <div className="inbox-segment-consent-cell">
+                  <span className={`inbox-consent-badge ${item.consent}`}>{consentLabel(item.consent, lang)}</span>
+                  <button type="button" className="quiet" disabled={busy} aria-expanded={consentTarget === item.id}
+                    aria-label={t('Согласие контакта', 'Contact consent') + ' ' + (item.name || item.provider_user_id)}
+                    onClick={() => setConsentTarget(previous => previous === item.id ? null : item.id)}>
+                    {t('Изменить', 'Edit')}
+                  </button>
+                </div>}
+                {consentTarget === item.id && <div className="inbox-segment-wide">
+                  <InboxContactConsent account={account} contact={item.id} name={item.name || item.provider_user_id}
+                    lang={lang} request={request} formatDate={formatDate} disabled={busy}
+                    onChange={refreshConsent} onClose={() => setConsentTarget(null)} />
+                </div>}
               </li>)}
             </ul>}
           {preview.next_cursor && <button className="secondary" type="button" disabled={busy}

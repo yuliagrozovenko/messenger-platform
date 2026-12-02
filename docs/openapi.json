@@ -6213,6 +6213,152 @@
         }
       }
     },
+    "/v1/accounts/{account_id}/inbox-contact-consent/{contact_id}": {
+      "get": {
+        "tags": [
+          "Inbox contact consent"
+        ],
+        "summary": "Consent",
+        "operationId": "consent_v1_accounts__account_id__inbox_contact_consent__contact_id__get",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "contact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Contact Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactConsent"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Inbox contact consent"
+        ],
+        "summary": "Save",
+        "operationId": "save_v1_accounts__account_id__inbox_contact_consent__contact_id__put",
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "contact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Contact Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactConsent"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/accounts/{account_id}/inbox-contact-history/{contact_id}": {
       "get": {
         "tags": [
@@ -11523,6 +11669,152 @@
         ],
         "title": "ChatDestination"
       },
+      "ConsentRecord": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "granted",
+              "withdrawn"
+            ],
+            "title": "Status"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "conversation",
+                  "form",
+                  "written"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "recorded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "status",
+          "source",
+          "reference",
+          "recorded_at"
+        ],
+        "title": "ConsentRecord"
+      },
+      "ConsentUpdate": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "granted",
+              "withdrawn"
+            ],
+            "title": "Status"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "conversation",
+                  "form",
+                  "written"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "expected_version": {
+            "type": "integer",
+            "exclusiveMaximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Expected Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "expected_version"
+        ],
+        "title": "ConsentUpdate"
+      },
+      "ContactConsent": {
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Contact Id"
+          },
+          "current": {
+            "$ref": "#/components/schemas/ConsentRecord"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/ConsentRecord"
+            },
+            "type": "array",
+            "title": "History"
+          }
+        },
+        "type": "object",
+        "required": [
+          "contact_id",
+          "current",
+          "history"
+        ],
+        "title": "ContactConsent"
+      },
       "ContactDirectory": {
         "properties": {
           "items": {
@@ -11594,6 +11886,22 @@
             ],
             "title": "Sample",
             "default": "all"
+          },
+          "consent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "unknown",
+                  "granted",
+                  "withdrawn"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consent"
           }
         },
         "additionalProperties": false,
@@ -14027,6 +14335,15 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "consent": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "granted",
+              "withdrawn"
+            ],
+            "title": "Consent"
           }
         },
         "type": "object",
@@ -14037,7 +14354,8 @@
           "organization",
           "identity",
           "synthetic",
-          "created_at"
+          "created_at",
+          "consent"
         ],
         "title": "SegmentContact"
       },
@@ -14091,6 +14409,14 @@
             "type": "integer",
             "title": "Total"
           },
+          "with_consent": {
+            "type": "integer",
+            "title": "With Consent"
+          },
+          "consent_available": {
+            "type": "boolean",
+            "title": "Consent Available"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/SegmentContact"
@@ -14116,6 +14442,8 @@
           "segment_id",
           "version",
           "total",
+          "with_consent",
+          "consent_available",
           "items",
           "next_cursor"
         ],

@@ -11,10 +11,11 @@ from sqlalchemy.exc import DBAPIError
 from .inbox import read_deadlines
 from .inbox_catalog import catalog_read_scope, fingerprint, page_cursor, parse_cursor
 from .inbox_collaboration_core import finish_change, mutation_context, prepare_private_refresh
+from .inbox_contact_consent import ConsentStatus, bind_consent_scope
 from .inbox_contact_profiles import ProfileAttribute
 from .inbox_search import _query_budget
 from .inbox_views import inbox_account_storage_scope
-from .inbox_views_schema import CONTACT_PROFILES, CONTACT_SEGMENTS
+from .inbox_views_schema import CONTACT_CONSENTS, CONTACT_PROFILES, CONTACT_SEGMENTS
 from .management import record
 
 _LIMIT = 100
@@ -31,6 +32,7 @@ class ContactFilters(BaseModel):
     attribute: ProfileAttribute | None = None
     identity: IdentityEvidence | None = None
     sample: Literal["all", "live", "synthetic"] = "all"
+    consent: ConsentStatus | None = None
 
 
 class SegmentUpdate(BaseModel):
@@ -70,6 +72,7 @@ class SegmentContact(BaseModel):
     identity: IdentityEvidence
     synthetic: bool
     created_at: datetime
+    consent: ConsentStatus
 
 
 class SegmentMembers(BaseModel):
@@ -77,6 +80,8 @@ class SegmentMembers(BaseModel):
     segment_id: UUID | None
     version: int | None
     total: int
+    with_consent: int
+    consent_available: bool
     items: list[SegmentContact]
     next_cursor: str | None
 
@@ -98,40 +103,55 @@ async def _read_segment(session, tenant, account, segment_id):
 async def _members(auth, account, member, filters, cursor, limit, segment=None):
     identifier = segment.id if segment else None
     version = segment.version if segment else None
+    filters_key = filters.model_dump()
+    if filters.consent is None:
+        filters_key.pop("consent")
     key = fingerprint("contact_segment_members", workspace=str(auth.tenant_id), account=str(account),
-        membership=str(member["id"]), generation=member["access_generation"], filters=filters.model_dump(),
+        membership=str(member["id"]), generation=member["access_generation"], filters=filters_key,
         segment=str(identifier) if identifier else None, version=version)
     stamp, after = parse_cursor(cursor, key) if cursor is not None else (None, None)
     attribute = filters.attribute
+    consent_available = await bind_consent_scope(auth.session, account, required=filters.consent is not None)
+    consent_value = "COALESCE(consent.status, 'unknown')" if consent_available else "'unknown'::text"
+    consent_join = f"""
+        LEFT JOIN LATERAL (
+            SELECT s.status FROM {CONTACT_CONSENTS} s
+            WHERE (s.tenant_id, s.account_id, s.contact_id)=(c.tenant_id, c.account_id, c.id)
+            ORDER BY s.version DESC LIMIT 1
+        ) consent ON true
+    """ if consent_available else ""
     await _query_budget(auth.session)
     try:
         result = (await auth.session.execute(text(f"""
             WITH matched AS MATERIALIZED (
                 SELECT c.id, c.provider_user_id, COALESCE(p.name, '') AS name,
                     COALESCE(p.organization, '') AS organization, c.identity_evidence AS identity,
-                    c.synthetic, c.created_at
+                    c.synthetic, c.created_at, {consent_value} AS consent
                 FROM public.contacts c LEFT JOIN {CONTACT_PROFILES} p
                     ON (p.tenant_id, p.account_id, p.contact_id)=(c.tenant_id, c.account_id, c.id)
+                {consent_join}
                 WHERE c.tenant_id=:tenant AND c.account_id=:account
                   AND (:query='' OR strpos(lower(c.provider_user_id), lower(:query))>0
                        OR strpos(lower(p.name), lower(:query))>0)
                   AND (:organization='' OR strpos(lower(p.organization), lower(:organization))>0)
                   AND (CAST(:identity AS text) IS NULL OR c.identity_evidence=:identity)
                   AND (:sample='all' OR c.synthetic=(:sample='synthetic'))
+                  AND (CAST(:consent AS text) IS NULL OR {consent_value}=:consent)
                   AND (CAST(:attribute AS text) IS NULL OR EXISTS (
                       SELECT 1 FROM jsonb_array_elements(p.attributes) AS field
                       WHERE lower(field->>'label')=lower(:attribute)
                         AND lower(field->>'value')=lower(CAST(:value AS text))
                   ))
             )
-            SELECT (SELECT count(*) FROM matched) AS total, ARRAY(
+            SELECT count(*) AS total, count(*) FILTER (WHERE consent='granted') AS with_consent, ARRAY(
                 SELECT to_jsonb(row) FROM matched row
                 WHERE CAST(:stamp AS timestamptz) IS NULL OR (row.created_at, row.id)<(:stamp, CAST(:after AS uuid))
                 ORDER BY row.created_at DESC, row.id DESC LIMIT :limit
-            ) AS items
+            ) AS items FROM matched
         """), {"tenant": auth.tenant_id, "account": account, "query": filters.query,
                "organization": filters.organization, "identity": filters.identity, "sample": filters.sample,
                "attribute": attribute.label if attribute else None, "value": attribute.value if attribute else None,
+               "consent": filters.consent,
                "stamp": stamp, "after": after, "limit": limit + 1})).mappings().one()
     except DBAPIError as error:
         if getattr(error.orig, "sqlstate", None) == "57014":
@@ -140,7 +160,8 @@ async def _members(auth, account, member, filters, cursor, limit, segment=None):
     items = [SegmentContact.model_validate(row) for row in result["items"][:limit]]
     next_cursor = page_cursor(items[-1].model_dump(), key) if len(result["items"]) > limit else None
     return SegmentMembers(account_id=account, segment_id=identifier, version=version,
-                          total=result["total"], items=items, next_cursor=next_cursor)
+                          total=result["total"], with_consent=result["with_consent"], consent_available=consent_available,
+                          items=items, next_cursor=next_cursor)
 
 
 def router(authenticate):
