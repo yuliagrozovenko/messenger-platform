@@ -175,6 +175,7 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
   const [savedViewsOpen, setSavedViewsOpen] = useState(false);
   const [favoritesOpen, setFavoritesOpen] = useState(false);
   const [followsAvailable, setFollowsAvailable] = useState(false);
+  const [followMailAvailable, setFollowMailAvailable] = useState(false);
   const [rows, setRows] = useState<Conversation[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState('');
@@ -368,6 +369,7 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
     setRoutingRulesAvailable(data.routing_rules_available === true);
     setAutoReplyAvailable(data.auto_reply_available === true);
     setFollowsAvailable(data.follows_available === true);
+    setFollowMailAvailable(data.follow_mail_available === true);
     setRows(old => append ? [...new Map([...old, ...items].map(item => [item.id, item])).values()] : items);
     setCursor(typeof data.next_cursor === 'string' ? data.next_cursor : null);
   }
@@ -587,7 +589,8 @@ function InboxContent({ lang, workspace, account, csrf, sessionId, role, locale,
         onClick={() => setFavoritesOpen(value => !value)}>{t('Избранное', 'Favorites')}</button>
     </div>
     {account && !blocked && <InboxNotifications lang={lang} account={account} request={accountRequest}
-      formatDate={date} onOpen={openPrivateThread} navigationDisabled={busy || Boolean(retry)} followsAvailable={followsAvailable} />}
+      formatDate={date} onOpen={openPrivateThread} navigationDisabled={busy || Boolean(retry)} followsAvailable={followsAvailable}
+      followMailAvailable={followMailAvailable} />}
     {favoritesOpen && account && !blocked && <InboxFavorites account={account} lang={lang}
       selected={detail?.id ?? ''} request={privateRequest} onOpen={openPrivateThread}
       navigationDisabled={busy || Boolean(retry)} />}

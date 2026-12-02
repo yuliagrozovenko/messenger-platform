@@ -7,6 +7,7 @@ SCHEMA = "messenger_inbox_views"
 TABLE = f"{SCHEMA}.saved_views"
 FAVORITES = f"{SCHEMA}.favorites"
 FOLLOWS = f"{SCHEMA}.conversation_follows"
+FOLLOW_MAIL = f"{SCHEMA}.follow_mail_preferences"
 CONTACT_PROFILES = f"{SCHEMA}.contact_profiles"
 CONTACT_SEGMENTS = f"{SCHEMA}.contact_segments"
 CONTACT_CONSENTS = f"{SCHEMA}.contact_campaign_consents"
@@ -138,6 +139,57 @@ async def install(url: str, runtime_role: str) -> None:
                 await connection.exec_driver_sql(
                     f"CREATE POLICY personal_follows ON {FOLLOWS} USING ({personal_scope}) WITH CHECK ({personal_scope})")
                 await connection.exec_driver_sql(f'GRANT SELECT, INSERT, DELETE ON {FOLLOWS} TO "{runtime_role}"')
+            mail_exists = (await connection.exec_driver_sql(
+                f"SELECT to_regclass('{FOLLOW_MAIL}') IS NOT NULL")).scalar_one()
+            if not mail_exists:
+                await connection.exec_driver_sql(f"""
+                    CREATE TABLE {FOLLOW_MAIL} (
+                        tenant_id uuid NOT NULL,
+                        account_id uuid NOT NULL,
+                        membership_id uuid NOT NULL,
+                        membership_generation bigint NOT NULL CHECK (membership_generation > 0),
+                        version bigint NOT NULL CHECK (version BETWEEN 1 AND 9007199254740991),
+                        enabled boolean NOT NULL,
+                        recipient_ciphertext text CHECK (char_length(recipient_ciphertext) BETWEEN 1 AND 8192),
+                        locale text NOT NULL CHECK (locale IN ('ru', 'en')),
+                        last_sequence bigint NOT NULL CHECK (last_sequence >= 0),
+                        due_at timestamptz NOT NULL,
+                        last_delivered_at timestamptz,
+                        mail_id uuid,
+                        target_sequence bigint CHECK (target_sequence > last_sequence),
+                        attempts integer NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 6),
+                        claim_id uuid,
+                        claim_expires_at timestamptz,
+                        PRIMARY KEY (tenant_id, account_id, membership_id, membership_generation),
+                        FOREIGN KEY (tenant_id, membership_id) REFERENCES public.memberships (tenant_id, id) ON DELETE CASCADE,
+                        FOREIGN KEY (tenant_id, account_id)
+                            REFERENCES public.messenger_accounts (tenant_id, id) ON DELETE CASCADE,
+                        CHECK (enabled = (recipient_ciphertext IS NOT NULL)),
+                        CHECK ((mail_id IS NULL) = (target_sequence IS NULL)),
+                        CHECK ((claim_id IS NULL) = (claim_expires_at IS NULL)),
+                        CHECK (mail_id IS NOT NULL OR (claim_id IS NULL AND attempts = 0)),
+                        CHECK (enabled OR mail_id IS NULL)
+                    )
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE INDEX ix_follow_mail_due ON {FOLLOW_MAIL} (tenant_id, due_at, account_id, membership_id)
+                    WHERE enabled
+                """)
+                await connection.exec_driver_sql(f"ALTER TABLE {FOLLOW_MAIL} ENABLE ROW LEVEL SECURITY")
+                await connection.exec_driver_sql(f"ALTER TABLE {FOLLOW_MAIL} FORCE ROW LEVEL SECURITY")
+                worker_scope = """tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+                    AND current_setting('app.follow_mail_worker', true) = 'true'"""
+                await connection.exec_driver_sql(f"""
+                    CREATE POLICY follow_mail_read ON {FOLLOW_MAIL} FOR SELECT USING (({personal_scope}) OR ({worker_scope}))
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE POLICY follow_mail_add ON {FOLLOW_MAIL} FOR INSERT WITH CHECK ({personal_scope})
+                """)
+                await connection.exec_driver_sql(f"""
+                    CREATE POLICY follow_mail_update ON {FOLLOW_MAIL} FOR UPDATE
+                    USING (({personal_scope}) OR ({worker_scope})) WITH CHECK (({personal_scope}) OR ({worker_scope}))
+                """)
+                await connection.exec_driver_sql(f'GRANT SELECT, INSERT, UPDATE ON {FOLLOW_MAIL} TO "{runtime_role}"')
             profiles_exist = (await connection.exec_driver_sql(
                 f"SELECT to_regclass('{CONTACT_PROFILES}') IS NOT NULL")).scalar_one()
             if not profiles_exist:

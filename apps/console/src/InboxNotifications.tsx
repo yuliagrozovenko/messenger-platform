@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { type Mention, type PrivateRequest, mention, nullableDate, page, record, text, Unconfirmed,
   usePrivatePanel, uuid } from './inboxPrivate';
 import { useInboxRefresh } from './inboxRefresh';
+import InboxFollowMail from './InboxFollowMail';
 
 const LIMIT = 10;
 const followsPath = (account: string) => `/v1/accounts/${account}/inbox-follows`;
@@ -54,11 +55,11 @@ export function InboxFollowButton({ lang, account, conversation, following, requ
   </div>;
 }
 
-export default function InboxNotifications({ lang, account, request, formatDate, onOpen, navigationDisabled, followsAvailable }: {
+export default function InboxNotifications({ lang, account, request, formatDate, onOpen, navigationDisabled, followsAvailable, followMailAvailable }: {
   lang: 'ru' | 'en'; account: string; request: PrivateRequest;
   formatDate: (value: string) => string;
   onOpen: (conversationId: string, noteId?: string, mentionId?: string, messageId?: string) => void;
-  navigationDisabled: boolean; followsAvailable: boolean;
+  navigationDisabled: boolean; followsAvailable: boolean; followMailAvailable: boolean;
 }) {
   const ru = lang === 'ru';
   const panel = usePrivatePanel(request);
@@ -181,6 +182,7 @@ export default function InboxNotifications({ lang, account, request, formatDate,
         {followsPanel.error && <p role="alert" className="feedback error">
           {ru ? 'Не удалось загрузить подписки.' : 'Could not load subscriptions.'}
         </p>}
+        {followMailAvailable && <InboxFollowMail account={account} lang={lang} request={request} formatDate={formatDate} />}
       </section>}
     </section>}
   </div>;

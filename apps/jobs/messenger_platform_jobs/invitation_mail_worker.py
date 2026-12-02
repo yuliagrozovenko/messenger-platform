@@ -11,6 +11,7 @@ from sqlalchemy.exc import DBAPIError
 from messenger_platform_api.config import Settings
 from messenger_platform_api.db import make_engine
 from messenger_platform_api.identity_mail import build_transport, MailDeliveryError
+from messenger_platform_api.inbox_follow_mail import FollowMailDispatcher, follow_mail_configured
 from messenger_platform_api.invitation_mail import InvitationMailDispatcher
 from messenger_platform_api.main import assert_runtime_role
 from messenger_platform_api.models import worker_assignments
@@ -30,6 +31,7 @@ async def run(args):
         async with engine.connect() as connection:
             await assert_runtime_role(connection)
         dispatcher = InvitationMailDispatcher(engine, settings, transport)
+        follow_mail = FollowMailDispatcher(engine, settings, transport) if follow_mail_configured(settings) else None
         assigned = set(tenants)
 
         async def discover():
@@ -47,7 +49,9 @@ async def run(args):
 
         async def turn(tenant):
             try:
-                return await dispatcher.deliver_one(tenant)
+                invited = await dispatcher.deliver_one(tenant)
+                followed = await follow_mail.deliver_one(tenant) if follow_mail else False
+                return invited or followed
             except DBAPIError:
                 if args.once:
                     raise RuntimeError("invitation_mail_storage_unavailable") from None

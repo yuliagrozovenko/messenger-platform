@@ -49,6 +49,15 @@ def test_local_mail_children_use_whitelist_and_force_local_delivery(role):
         assert child["WORKER_GROUP"] == "local" and child["WORKER_TENANT_IDS"] == "synthetic-tenants"
 
 
+def test_local_follow_mail_shares_inbox_origin_with_only_the_tenant_mail_worker():
+    values = {"INBOX_FOLLOW_MAIL_ENABLED": "1", "PUBLIC_ORIGIN": "http://127.0.0.1:5173"}
+    invitations = local_mail_environment(values, "invitationmail")
+    assert {key: invitations[key] for key in values} == values
+    assert invitations["IDENTITY_MAIL_TRANSPORT"] == "local" and invitations["ALLOW_SMTP_IDENTITY_EMAIL"] == "0"
+    identity = local_mail_environment(values, "identitymail")
+    assert values.keys().isdisjoint(identity)
+
+
 def test_identity_worker_ignores_runtime_and_admin_urls(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "not-even-a-valid-runtime-url")
     monkeypatch.setenv("DATABASE_ADMIN_URL", "not-even-a-valid-admin-url")

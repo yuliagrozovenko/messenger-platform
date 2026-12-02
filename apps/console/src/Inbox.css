@@ -344,6 +344,13 @@
 .inbox-notification-follows { border-top: 1px solid #e6e7ef; margin-top: 16px; padding-top: 14px; }
 .inbox-notification-follows ul { max-height: 330px; overflow-y: auto; }
 .inbox-notification-follows li > div { min-width: 0; }
+.inbox-follow-mail { margin-top: 16px; padding: 14px; border-radius: 8px; background: #f5f8fb; }
+.inbox-follow-mail h4 { margin: 0; }
+.inbox-follow-mail p { margin: 8px 0; color: #536779; overflow-wrap: anywhere; }
+.inbox-follow-mail-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.inbox-follow-mail-actions span { padding: 4px 8px; border-radius: 6px; background: #e7eef4; color: #34566a; font-size: 13px; }
+.inbox-follow-mail-actions span.enabled { background: #dfefe6; color: #225746; }
+.inbox-follow-mail small { display: block; margin-top: 8px; color: #536779; }
 
 .inbox-media { padding: 14px 20px; border-bottom: 1px solid #e7edf1; }
 .inbox-media-panel { margin-top: 12px; }

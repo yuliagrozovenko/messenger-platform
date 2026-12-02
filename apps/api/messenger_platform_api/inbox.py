@@ -280,6 +280,7 @@ def router(authenticate, send):
     from .inbox_teams import select_team_assignment, team_assignment_view, teams_installed
     from .inbox_transfers import received_transfer, transfer_summary, transfers_installed
     from .inbox_views import conversation_following, follows_installed
+    from .inbox_follow_mail import follow_mail_configured, follow_mail_installed
 
     routes = APIRouter()
 
@@ -536,6 +537,8 @@ def router(authenticate, send):
             result["auto_reply_available"] = True
         if auth.key_id is None and "inbox:read" in auth.actions and await follows_installed(auth.session):
             result["follows_available"] = True
+            if follow_mail_configured(request.app.state.settings) and await follow_mail_installed(auth.session):
+                result["follow_mail_available"] = True
         return result
 
     @routes.get("/v1/conversations/{conversation_id}")
