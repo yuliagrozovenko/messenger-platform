@@ -617,12 +617,18 @@ async def remove_fixtures(engine, tenants, users):
         # Every mutation is limited to IDs allocated by this invocation/checkpoint.
         metadata = MetaData()
         await connection.run_sync(lambda sync: metadata.reflect(bind=sync, schema="public"))
-        # Reflection loses use_alter on both scoped deferred subscription cycles.
+        # Reflection loses use_alter on deferred subscription and media cycles.
         # They are ignored only for sort order; PostgreSQL validates the final
         # exact empty tree before immutable guards are restored in this transaction.
-        for constraint in metadata.tables["public.billing_subscriptions"].foreign_key_constraints:
-            if constraint.name in {"fk_billing_subscription_current_period", "fk_billing_subscription_current_intent"}:
-                constraint.use_alter = True
+        deferred_cycles = {
+            "public.billing_subscriptions": {"fk_billing_subscription_current_period", "fk_billing_subscription_current_intent"},
+            "public.media_storage_admissions": {"fk_media_admission_upload"},
+        }
+        for table_name, names in deferred_cycles.items():
+            if table_name in metadata.tables:
+                for constraint in metadata.tables[table_name].foreign_key_constraints:
+                    if constraint.name in names:
+                        constraint.use_alter = True
         subscription = metadata.tables["public.billing_subscriptions"]
         await connection.execute(update(subscription).where(subscription.c.tenant_id.in_(tenants))
             .values(current_intent_id=None))

@@ -4,7 +4,6 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from messenger_connector_max.app import app as max_app
@@ -113,13 +112,13 @@ def test_official_identity_failures_are_redacted(status, payload, error):
         asyncio.run(client.verify_identity(SecretStr("test-fixture-secret")))
 
 
-def test_unavailable_connectors_do_not_report_login_success():
+async def test_unavailable_connectors_do_not_report_login_success():
     with pytest.raises(ConnectorUnavailable):
         identity_client_for("max_web")
     with pytest.raises(ConnectorUnavailable, match="requires_provider_access"):
         identity_client_for("max_open_client")
     for app in (max_app, whatsapp_app):
-        with TestClient(app) as client:
-            assert client.get("/health/live").status_code == 200
-            assert client.get("/health/ready").json()["messaging"] == "disabled"
-            assert client.post("/v1/auth-attempts").status_code == 404
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test.local") as client:
+            assert (await client.get("/health/live")).status_code == 200
+            assert (await client.get("/health/ready")).json()["messaging"] == "disabled"
+            assert (await client.post("/v1/auth-attempts")).status_code == 404

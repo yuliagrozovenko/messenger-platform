@@ -1,4 +1,4 @@
-"""Proposed project env.py after the supplied-connection installer is packaged."""
+"""Dispatch online upgrades and the separate supplied-connection scanner installation."""
 
 import asyncio
 
@@ -21,9 +21,12 @@ def apply(connection):
 
 async def online():
     engine = create_async_engine(context.config.get_main_option("sqlalchemy.url"), hide_parameters=True)
-    async with engine.connect() as connection:
-        await connection.run_sync(apply)
-    await engine.dispose()
+    try:
+        async with engine.connect() as connection:
+            await connection.run_sync(apply)
+    finally:
+        # A refused cutover must not leave an idle backend on the closing event loop.
+        await engine.dispose()
 
 
 def dispatch():

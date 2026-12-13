@@ -237,6 +237,12 @@ async def test_savepoint_keeps_legitimate_source_and_receipt_on_server_top_level
 
 @pytest.fixture
 async def storage_legacy_scratch():
+    async with legacy_storage_database() as scratch:
+        yield scratch
+
+
+@asynccontextmanager
+async def legacy_storage_database():
     """Reuse the preservation seeds, in a separately marked0027 database."""
     values = [os.getenv(name) for name in URL_NAMES]
     if not all(values):
@@ -244,7 +250,8 @@ async def storage_legacy_scratch():
     sources = [make_url(value) for value in values]
     for source in sources:
         if (source.drivername != "postgresql+asyncpg" or source.host != "127.0.0.1" or source.port != 55432
-                or source.database != "messenger_platform_test"):
+                or source.database != "messenger_platform_test" or source.query
+                or not source.username or not re.fullmatch(r"[a-z_][a-z0-9_]*", source.username)):
             pytest.fail("Storage ACL rehearsal refuses another database or remote host")
     name, marker = "mp_storage_guard_"+uuid4().hex, uuid4().hex
     control = await asyncpg.connect(host=sources[0].host, port=sources[0].port, user=sources[0].username,

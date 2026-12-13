@@ -69,6 +69,8 @@ async def test_articles_keep_public_copy_separate_and_revoke_access(control_case
         assert set(published.json()) == {"id", "title", "body", "published_at"}
         hits = (await guest.get(public, params={"q": "КУРЬЕР"})).json()["items"]
         assert [row["id"] for row in hits] == [str(article_id)]
+        assert (await guest.get(public, params={"q": "изменение"})).json()["items"] == hits
+        assert (await guest.get(public, params={"q": "%"})).json()["items"] == []
 
         revised = {**draft, "title": "Частный черновик", "body": "Текст для согласования", "expected_version": 2}
         assert (await owner.put(editor, json=revised)).status_code == 200

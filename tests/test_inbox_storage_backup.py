@@ -1,16 +1,17 @@
 """Failure-oriented storage restore validation against actual PostgreSQL catalogs."""
+import asyncio
 from copy import deepcopy
-import os
 from pathlib import Path
 import sys
 
+from alembic import command
 import pytest
 
-from messenger_platform_api.db import make_engine
 from sqlalchemy import text
 from test_inbox_collaboration_backup import backup, RESTRICTED_ROLES
 from test_inbox_storage_authority_api import (control_case as _control_fixture, identity_case as _identity_fixture,
     db_case as _database_fixture, storage_snapshot)
+from test_inbox_storage_authority_guards import legacy_storage_database
 from test_inbox_catalog import label_create
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -24,22 +25,22 @@ identity_case = _identity_fixture
 db_case = _database_fixture
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 async def storage_catalog():
-    url = os.getenv("TEST_DATABASE_ADMIN_URL")
-    if not url:
-        pytest.skip("Actual PostgreSQL storage catalog required")
-    engine = make_engine(url)
-    try:
-        async with engine.connect() as connection:
+    """Capture the pinned 0028 catalogs once, independently of the current application schema."""
+    async with legacy_storage_database() as scratch:
+        await scratch["admin"].dispose()
+        await scratch["runtime"].dispose()
+        await asyncio.to_thread(command.upgrade, scratch["config"], "0028")
+        async with scratch["admin"].connect() as connection:
+            assert await connection.scalar(text("SELECT version_num FROM alembic_version")) == "0028"
             administrator = await connection.scalar(text("SELECT current_user"))
             raw = await connection.get_raw_connection()
             actual = await storage_protections(raw.driver_connection, RESTRICTED_ROLES)
             assert actual is not None
             validate_storage_protections(actual, administrator, RESTRICTED_ROLES, normalize_check=backup.canonical_check_definition)
-            yield actual, administrator
-    finally:
-        await engine.dispose()
+            collaboration = await backup.collaboration_protections(raw.driver_connection, RESTRICTED_ROLES)
+    return actual, collaboration, administrator
 
 
 def mutate(actual, defect):
@@ -108,8 +109,8 @@ def mutate(actual, defect):
     "missing_privilege_inventory", "weakened_media_check", "wrong_scoped_fk_target", "source_trigger_loses_insert",
     "owner_default_grants", "owner_empty_default_acl", "comment_boundary_erases_flat_bound", "foreign_trigger_function_schema",
     "foreign_fk_schema", "foreign_rpc_return_type", "nonpublic_owner_grant"])
-async def test_restore_rejects_matching_but_weakened_source_and_restore(storage_catalog, defect):
-    actual, administrator = storage_catalog
+def test_restore_rejects_matching_but_weakened_source_and_restore(storage_catalog, defect):
+    actual, _, administrator = storage_catalog
     weakened = deepcopy(actual)
     mutate(weakened, defect)
     assert weakened != actual
@@ -117,19 +118,11 @@ async def test_restore_rejects_matching_but_weakened_source_and_restore(storage_
         validate_storage_protections(weakened, administrator, RESTRICTED_ROLES, normalize_check=backup.canonical_check_definition)
 
 
-async def test_0028_collaboration_catalog_requires_explicit_new_cutover(storage_catalog):
-    _, administrator = storage_catalog
-    url = os.environ["TEST_DATABASE_ADMIN_URL"]
-    engine = make_engine(url)
-    try:
-        async with engine.connect() as connection:
-            raw = await connection.get_raw_connection()
-            actual = await backup.collaboration_protections(raw.driver_connection, RESTRICTED_ROLES)
-        backup.validate_collaboration_protections(actual, administrator, RESTRICTED_ROLES, storage_authority=True)
-        with pytest.raises(AssertionError):
-            backup.validate_collaboration_protections(actual, administrator, RESTRICTED_ROLES)
-    finally:
-        await engine.dispose()
+def test_0028_collaboration_catalog_requires_explicit_new_cutover(storage_catalog):
+    _, actual, administrator = storage_catalog
+    backup.validate_collaboration_protections(actual, administrator, RESTRICTED_ROLES, storage_authority=True)
+    with pytest.raises(AssertionError):
+        backup.validate_collaboration_protections(actual, administrator, RESTRICTED_ROLES)
 
 
 async def test_source_tenant_cannot_disappear_from_both_usage_audits(control_case):

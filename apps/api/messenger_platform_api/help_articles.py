@@ -188,8 +188,10 @@ def router(authenticate):
             rows = (await session.execute(text(f"""
                 SELECT id, published_title AS title, left(published_body, 220) AS preview
                 FROM {HELP_ARTICLES} WHERE {_SCOPE} AND published_at IS NOT NULL
-                    AND (:q='' OR strpos(lower(published_title), lower(:q))>0
-                               OR strpos(lower(published_body), lower(:q))>0)
+                    AND (:q='' OR strpos(lower(published_title COLLATE pg_catalog.pg_unicode_fast),
+                                         lower(:q COLLATE pg_catalog.pg_unicode_fast))>0
+                               OR strpos(lower(published_body COLLATE pg_catalog.pg_unicode_fast),
+                                         lower(:q COLLATE pg_catalog.pg_unicode_fast))>0)
                 ORDER BY published_at DESC, id LIMIT {_LIMIT}
             """), {"tenant": workspace, "account": account, "q": q.strip()})).mappings().all()
             return PublicHelp(title=site["name"], items=[PublicArticleSummary(**row) for row in rows])

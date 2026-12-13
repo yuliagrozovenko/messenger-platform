@@ -48,6 +48,7 @@ async def test_history_includes_explicit_chat_links_and_preserves_provider_ident
     assert matches.json() == {"items": [{"id": str(contact), "provider_user_id": provider_id,
                                        "name": "Алина Демо"}], "has_more": False}
     assert (await case.owner.get(directory, params={"q": "history_"})).json() == matches.json()
+    assert (await case.owner.get(directory, params={"q": "HISTORY_"})).json()["items"] == []
     assert (await case.owner.get(directory, params={"q": "%"})).json()["items"] == []
 
     body = {"contact_id": str(contact), "expected_version": 0}

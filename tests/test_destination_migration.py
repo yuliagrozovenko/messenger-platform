@@ -72,8 +72,9 @@ async def test_actual_expand_backfills_legacy_row_and_preserves_replay():
             assert row["chat_id"] == row["destination_id"] and row["observed_provider_chat_id"] is None
             assert row["synthetic"] is True
             assert await connection.scalar(text("SELECT version_num FROM alembic_version")) == "0013"
-        # The preceding assertions are frozen at the actual destination revision.
-        # The current application also needs the forward conversation schema.
+        # Release the pre-cutover admin session. Revision 0030 refuses other
+        # writer-capable sessions, including idle connections held by this pool.
+        await admin.dispose()
         await asyncio.to_thread(command.upgrade, config, "0030")
         runtime = make_engine(runtime_target, pool_size=2, max_overflow=0)
         app = create_app(Settings(database_url=runtime_target, environment="test"), runtime)

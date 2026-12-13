@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy import func, insert, select, update
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.exc import (DBAPIError, DataError, IntegrityError, InternalError,
     NotSupportedError, ProgrammingError, TimeoutError as DatabasePoolTimeout)
 
@@ -212,7 +213,7 @@ def router(authenticate, *, fake_enabled=False):
         require_cookie(auth)
         key, member = await revalidate_read(auth, request, action="billing:read")
         await current_subscription(auth.session, auth.tenant_id)
-        latest = select(rm.dispute_facts).distinct(rm.dispute_facts.c.provider_dispute_id).order_by(
+        latest = select(rm.dispute_facts).ext(distinct_on(rm.dispute_facts.c.provider_dispute_id)).order_by(
             rm.dispute_facts.c.provider_dispute_id, rm.dispute_facts.c.revision.desc()).subquery()
         rows = (await auth.session.execute(select(latest).order_by(latest.c.occurred_at.desc(), latest.c.id)
             .limit(limit))).mappings().all()

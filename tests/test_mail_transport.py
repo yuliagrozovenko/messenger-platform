@@ -49,7 +49,8 @@ def test_smtp_is_default_off_and_configuration_requires_verified_tls():
     with pytest.raises(mail.MailDeliveryError, match="smtp_configuration_invalid"):
         mail.SMTPMailTransport(config(), enabled=True, ssl_context=context)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    context.minimum_version = ssl.TLSVersion.TLSv1_1
+    with pytest.warns(DeprecationWarning, match="TLSv1_1"):
+        context.minimum_version = ssl.TLSVersion.TLSv1_1
     with pytest.raises(mail.MailDeliveryError, match="smtp_configuration_invalid"):
         mail.SMTPMailTransport(config(), enabled=True, ssl_context=context)
     transport = mail.SMTPMailTransport(config(), enabled=True)

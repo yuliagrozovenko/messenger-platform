@@ -96,8 +96,12 @@ async def _sources(session, tenant, account):
 async def _read_matches(session, sources, keywords):
     source = sources.c
     terms = func.websearch_to_tsquery(_DICTIONARY, keywords)
-    words = func.setweight(func.to_tsvector(_DICTIONARY, source.title), literal_column("'A'")).op("||")(
-        func.setweight(func.to_tsvector(_DICTIONARY, source.body), literal_column("'D'")))
+    # The C-locale text parser preserves Cyrillic capitals. Normalize before
+    # stemming to match the lowercased terms produced by _tsquery.
+    title = func.lower(source.title.collate("pg_unicode_fast"))
+    body = func.lower(source.body.collate("pg_unicode_fast"))
+    words = func.setweight(func.to_tsvector(_DICTIONARY, title), literal_column("'A'")).op("||")(
+        func.setweight(func.to_tsvector(_DICTIONARY, body), literal_column("'D'")))
     query = select(source.source, source.id, source.revision, source.title,
         func.left(source.body, 240).label("preview"), (func.length(source.body) > 4000).label("partial"),
         source.body_expires_at).where(words.bool_op("@@")(terms)).order_by(

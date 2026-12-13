@@ -9,7 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from .inbox import read_deadlines
-from .inbox_catalog import catalog_read_scope, fingerprint, page_cursor, parse_cursor
+from .inbox_catalog import NAME_CONFLICT_SQL, catalog_read_scope, fingerprint, page_cursor, parse_cursor
 from .inbox_collaboration_core import finish_change, mutation_context, prepare_private_refresh
 from .inbox_contact_consent import ConsentStatus, bind_consent_scope
 from .inbox_contact_profiles import ProfileAttribute
@@ -120,16 +120,21 @@ async def segment_contacts_query(session, tenant, account, filters, *, require_c
                     ON (p.tenant_id, p.account_id, p.contact_id)=(c.tenant_id, c.account_id, c.id)
                 {consent_join}
                 WHERE c.tenant_id=:tenant AND c.account_id=:account
-                  AND (:query='' OR strpos(lower(c.provider_user_id), lower(:query))>0
-                       OR strpos(lower(p.name), lower(:query))>0)
-                  AND (:organization='' OR strpos(lower(p.organization), lower(:organization))>0)
+                  AND (:query='' OR strpos(lower(c.provider_user_id COLLATE pg_catalog.pg_unicode_fast),
+                                           lower(:query COLLATE pg_catalog.pg_unicode_fast))>0
+                       OR strpos(lower(p.name COLLATE pg_catalog.pg_unicode_fast),
+                                 lower(:query COLLATE pg_catalog.pg_unicode_fast))>0)
+                  AND (:organization='' OR strpos(lower(p.organization COLLATE pg_catalog.pg_unicode_fast),
+                                                  lower(:organization COLLATE pg_catalog.pg_unicode_fast))>0)
                   AND (CAST(:identity AS text) IS NULL OR c.identity_evidence=:identity)
                   AND (:sample='all' OR c.synthetic=(:sample='synthetic'))
                   AND (CAST(:consent AS text) IS NULL OR {consent_value}=:consent)
                   AND (CAST(:attribute AS text) IS NULL OR EXISTS (
                       SELECT 1 FROM jsonb_array_elements(p.attributes) AS field
-                      WHERE lower(field->>'label')=lower(:attribute)
-                        AND lower(field->>'value')=lower(CAST(:value AS text))
+                      WHERE lower((field->>'label') COLLATE pg_catalog.pg_unicode_fast)
+                            =lower(CAST(:attribute AS text) COLLATE pg_catalog.pg_unicode_fast)
+                        AND lower((field->>'value') COLLATE pg_catalog.pg_unicode_fast)
+                            =lower(CAST(:value AS text) COLLATE pg_catalog.pg_unicode_fast)
                   ))
     """
     params = {"tenant": tenant, "account": account, "query": filters.query,
@@ -202,7 +207,7 @@ def router(authenticate):
                 raise HTTPException(429, "contact_segment_limit")
             if not body.archived and await ctx.session.scalar(text(f"""
                 SELECT 1 FROM {CONTACT_SEGMENTS} WHERE {_SCOPE} AND id<>:id
-                    AND archived_at IS NULL AND lower(name)=lower(:name)
+                    AND archived_at IS NULL AND {NAME_CONFLICT_SQL}
             """), params):
                 raise HTTPException(409, "contact_segment_name_conflict")
             await prepare_private_refresh(ctx, ("catalog",))
