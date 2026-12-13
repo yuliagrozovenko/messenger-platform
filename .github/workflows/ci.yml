@@ -12,6 +12,10 @@ jobs:
   python:
     name: Python checks
     runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      PYTHONUTF8: '1'
+      PYTHONUNBUFFERED: '1'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -23,9 +27,28 @@ jobs:
       - run: uv sync --locked --extra media --python 3.12
       - run: uv run --locked --no-sync ruff check .
       - run: uv run --locked --no-sync python scripts/export_openapi.py --check
-      - run: uv run --locked --no-sync python -m pytest -q
+      - name: Prepare isolated PostgreSQL 18.6 and test roles
+        run: ./scripts/setup-postgres.ps1
+      - name: Run the full Python suite with PostgreSQL
+        run: uv run --locked --no-sync python scripts/local.py test -q -rs -W error --tb=short --junitxml=work/python.xml
       - name: Windows media decoder and process isolation
-        run: uv run --locked --no-sync python -m pytest -q tests_media
+        run: uv run --locked --no-sync python -m pytest -q -rs -W error --tb=short tests_media --junitxml=work/media.xml
+      - name: Require both pytest suites to run without skips
+        run: |
+          foreach ($path in 'work/python.xml', 'work/media.xml') {
+            [xml]$report = Get-Content -LiteralPath $path -Raw -Encoding utf8 -ErrorAction Stop
+            $tests = $report.SelectNodes('//testcase').Count
+            $skipped = $report.SelectNodes('//testcase/skipped').Count
+            Write-Host "$path — $tests tests, $skipped skipped"
+            if ($tests -eq 0 -or $skipped -ne 0) { throw "Incomplete pytest run in $path" }
+          }
+      - name: Stop the local PostgreSQL cluster
+        if: always()
+        run: |
+          if (Test-Path -LiteralPath 'work/pgdata/postmaster.pid') {
+            ./.venv/Scripts/python.exe scripts/local.py pg-stop
+            if ($LASTEXITCODE) { throw 'PostgreSQL shutdown failed' }
+          }
 
   console:
     name: Console checks

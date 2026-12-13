@@ -42,6 +42,14 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -SetupOnly -WithMedia
 же стенде. Не запускайте несколько SQL-прогонов одновременно. После остановки
 PostgreSQL запустите подготовку повторно.
 
+После `uv sync --locked --extra media --python 3.12` можно запустить только
+подготовку базы командой `./scripts/setup-postgres.ps1`. Эту же команду
+использует задание **Python checks** в GitHub Actions. Скрипт проверяет SHA256
+архива PostgreSQL при установке, запускает сервер на `127.0.0.1:55432` и
+создаёт учётные данные в локальном `work/`. Секреты репозитория не нужны.
+CI проверяет отсутствие пропусков в отчётах основного набора и `tests_media`.
+Для остановки локального сервера выполните `.venv/Scripts/python.exe scripts/local.py pg-stop`.
+
 Для сквозного прогона закройте свой `local.py up`, оставив PostgreSQL доступным.
 Нужны Microsoft Edge и свободные порты 5173, 8000, 8001.
 
