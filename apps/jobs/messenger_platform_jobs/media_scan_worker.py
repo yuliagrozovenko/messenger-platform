@@ -450,7 +450,12 @@ class ScannerWorker:
     async def turn(self) -> ScanTurnOutcome:
         self._admit()
         self._cleanup_deadline = self._deferred_cancel = None
-        deadline = asyncio.get_running_loop().time() + self._turn_seconds
+        started = asyncio.get_running_loop().time()
+        deadline = started + self._turn_seconds
+        # If both reads fall on one clock tick, the store must still see at
+        # most the allowed budget after subtracting the start time.
+        if deadline - started > self._turn_seconds:
+            deadline = math.nextafter(deadline, started)
         try:
             result = await self._run(deadline)
             if self._deferred_cancel is not None:
