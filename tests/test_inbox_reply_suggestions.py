@@ -80,6 +80,8 @@ async def test_contextual_suggestions_recheck_published_and_active_content(contr
         assert prepared.status_code == 200 and prepared.json()["body"] == published["body"]
         manual = (await owner.post(path, json={"query": "отслеживания"})).json()["items"]
         assert len(manual) == 1 and manual[0]["partial"] is True and manual[0]["id"] == long_article.json()["id"]
+        assert (await owner.post(path, json={"query": "ОТСЛЕЖИВАНИЕ"})).json()["items"] == manual
+        assert manual[0]["preview"] == long_body[:240]
         excerpt = (await owner.post(resolve_path, json=reference(manual[0]))).json()
         assert excerpt["partial"] is True and excerpt["body"] == long_body[:4000].rstrip()
         assert (await owner.put(article_path, json={"action": "unpublish", "expected_version": 2})).status_code == 200

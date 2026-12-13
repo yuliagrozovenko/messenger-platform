@@ -323,7 +323,8 @@ class SyntheticMaxDispatcher(ObservedMaxResultProjector):
                 cm.connections.c.generation == m.accounts.c.generation, cm.connections.c.state == "ready",
                 cm.connections.c.synthetic.is_(True), cm.connections.c.verification_source == "mock_max_get_me",
                 cm.connections.c.contract_version == "max-bot-v1", cm.connections.c.token_ciphertext.is_not(None))
-            account = (await session.execute(select(m.accounts).join(m.outbox, m.outbox.c.id == head)
+            account = (await session.execute(select(m.accounts, m.outbox.c.id.label("candidate_job_id"))
+                .select_from(m.accounts).join(m.outbox, m.outbox.c.id == head)
                 .join(m.messages, m.messages.c.id == m.outbox.c.message_id)
                 .outerjoin(dm.owners, dm.owners.c.account_id == m.accounts.c.id)
                 .outerjoin(dm.rates, and_(dm.rates.c.account_id == m.accounts.c.id,
@@ -342,8 +343,12 @@ class SyntheticMaxDispatcher(ObservedMaxResultProjector):
                 .with_for_update(of=m.accounts, key_share=True, skip_locked=True).limit(1))).mappings().first()
             if not account:
                 return None
+            # Another claimant can commit after the candidate snapshot but
+            # before our account lock. Never substitute the next pending job.
             job = (await session.execute(select(m.outbox).where(m.outbox.c.account_id == account["id"],
-                m.outbox.c.state == "pending").order_by(m.outbox.c.created_at, m.outbox.c.id).limit(1))).mappings().one()
+                m.outbox.c.state == "pending").order_by(m.outbox.c.created_at, m.outbox.c.id).limit(1))).mappings().first()
+            if job is None or job["id"] != account["candidate_job_id"]:
+                return None
             message = (await session.execute(select(m.messages).where(m.messages.c.id == job["message_id"]))).mappings().one()
             conversation = await lock_message_conversation(session, message)
             if message["expires_at"] <= now:

@@ -14,6 +14,11 @@ from . import conversation_models as cm, inbox_collaboration_models as ic, model
 from .inbox import read_deadlines, revalidate_read
 from .inbox_control import MANAGER_ROLES
 
+# Team and segment writes hold the account lock. Respect their existing
+# lower(name) indexes and also catch non-ASCII duplicates on C-locale clusters.
+NAME_CONFLICT_SQL = """(lower(name) = lower(:name) OR
+    lower(name COLLATE pg_catalog.pg_unicode_fast) = lower(:name COLLATE pg_catalog.pg_unicode_fast))"""
+
 
 def bounded_text(value, *, characters, octets):
     if type(value) is not str or not value.strip() or "\0" in value or len(value) > characters:

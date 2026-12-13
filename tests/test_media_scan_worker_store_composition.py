@@ -1,5 +1,6 @@
 """Worker/store composition with scripted transport and inspector, not real PG or AV."""
 
+import asyncio
 import hashlib
 import json
 import threading
@@ -181,6 +182,22 @@ async def test_worker_real_store_commits_and_closes_before_scripted_inspection(c
     assert all((name, "commit") in scenario.events and (name, "closed") in scenario.events
                for name in scenario.operations)
     assert not worker.poisoned and not store.poisoned and worker.pending_capture is None
+    await worker.close()
+    await store.close()
+
+
+async def test_turn_deadline_never_rounds_above_the_store_limit(composed, monkeypatch):
+    make, inspections = composed
+    worker, store, scenario = make()
+    # One Windows clock tick can cover admission and the first SQL operation.
+    # Adding 30 across a power of two rounds the absolute deadline upwards.
+    tick = 2018.001
+    assert (tick + 30) - tick > 30
+    with monkeypatch.context() as patch:
+        patch.setattr(asyncio.get_running_loop(), "time", lambda: tick)
+        assert await worker.turn() is worker_module.ScanTurnOutcome.PROJECTED
+    assert inspections == [PAYLOAD]
+    assert all(connection.is_closed() for connection in scenario.connections)
     await worker.close()
     await store.close()
 

@@ -9,6 +9,7 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from messenger_connector_max.text_transport import MaxBotTextTransport, MaxContractError, SendResult
 from messenger_platform_api import connection_models as cm, dispatch_models as dm, models as m
@@ -367,6 +368,39 @@ async def test_two_workers_cannot_claim_same_account_and_expired_safe_owner_can_
     fresh = await loser.claim_one(tenant)
     assert fresh and await loser.start_dispatch(fresh)
     assert await winner.start_dispatch(next(claim for claim in claims if claim)) is None
+
+
+@pytest.mark.parametrize("with_next", [False, True])
+async def test_stale_account_candidate_cannot_claim_a_different_job(db_case, monkeypatch, with_next):
+    tenant, message, connection = await seed(db_case)
+    if with_next:
+        await seed(db_case, connection=connection, idem="second")
+    dispatcher = Worker(db_case.engine, db_case.settings, max_adapter=adapter(receipt)).max_dispatcher
+    execute = AsyncSession.execute
+    snapshot = None
+
+    async def same_candidate(session, statement, *args, **kwargs):
+        nonlocal snapshot
+        if not statement.is_select or not statement.selected_columns.contains_column(m.accounts.c.id):
+            return await execute(session, statement, *args, **kwargs)
+        if snapshot is None:
+            snapshot = (await execute(session, statement, *args, **kwargs)).freeze()
+        else:
+            # Reproduce READ COMMITTED: the candidate came from the earlier
+            # snapshot, but the account lock was taken after the first commit.
+            await execute(session, select(m.accounts.c.id).where(
+                m.accounts.c.id == connection["account_id"]).with_for_update(key_share=True))
+        return snapshot()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(AsyncSession, "execute", same_candidate)
+        claim = await dispatcher.claim_one(tenant)
+        assert claim.message_id == message
+        assert await dispatcher.claim_one(tenant) is None
+
+    async with tenant_session(db_case.engine, tenant) as session:
+        assert await session.scalar(select(func.count()).select_from(m.attempts)) == 1
+        assert await session.scalar(select(m.outbox.c.claim_id).where(m.outbox.c.message_id == message)) == claim.claim_id
 
 
 async def test_tenant_rls_and_composite_dispatch_connection_fk(db_case):

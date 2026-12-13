@@ -133,7 +133,8 @@ def router(authenticate):
             FROM public.contacts c LEFT JOIN {CONTACT_PROFILES} p
               ON (p.tenant_id, p.account_id, p.contact_id) = (c.tenant_id, c.account_id, c.id)
             WHERE c.tenant_id=:tenant AND c.account_id=:account
-              AND (c.provider_user_id LIKE :prefix ESCAPE '/' OR p.name ILIKE :prefix ESCAPE '/')
+              AND (c.provider_user_id LIKE :prefix ESCAPE '/'
+                   OR p.name COLLATE pg_catalog.pg_unicode_fast ILIKE :prefix ESCAPE '/')
             ORDER BY (c.provider_user_id = :query) DESC, c.provider_user_id, c.id
             LIMIT 21
         """), {"tenant": auth.tenant_id, "account": account_id, "prefix": prefix, "query": query})).mappings().all()

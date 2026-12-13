@@ -35,7 +35,7 @@ async def test_segments_use_current_profiles_and_keep_members_in_account_scope(c
     async def set_profile(label, region, version=0):
         profile_account = other_account if label == "other" else account
         route = f"/v1/accounts/{profile_account}/inbox-contact-profiles/{ids[label]}"
-        result = await owner.put(route, json={"name": f"Demo {label}", "organization": "Логистика Север",
+        result = await owner.put(route, json={"name": f"Демо {label}", "organization": "Логистика Север",
             "expected_version": version, "attributes": [{"label": "Регион", "value": region}]})
         assert result.status_code == 200
 
@@ -60,6 +60,8 @@ async def test_segments_use_current_profiles_and_keep_members_in_account_scope(c
         "filters": {**filters, "query": "north-a"}})).status_code == 422
     by_id = (await owner.post(path + "/preview", json={"filters": {"query": "NORTH-B"}})).json()
     assert [row["id"] for row in by_id["items"]] == [str(ids["north-b"])]
+    by_name = (await owner.post(path + "/preview", json={"filters": {"query": "дЕмО NORTH-A"}})).json()
+    assert [row["id"] for row in by_name["items"]] == [str(ids["north-a"])]
     assert (await owner.post(path + "/preview", json={"filters": {**filters, "sample": "live"}})).json()["total"] == 0
 
     segment_id = uuid4()

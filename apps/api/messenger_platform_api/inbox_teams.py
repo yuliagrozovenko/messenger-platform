@@ -7,7 +7,7 @@ from sqlalchemy import and_, column, func, table, text
 
 from . import conversation_models as cm
 from .inbox import read_deadlines
-from .inbox_catalog import catalog_read_scope, fingerprint, page_cursor, parse_cursor
+from .inbox_catalog import NAME_CONFLICT_SQL, catalog_read_scope, fingerprint, page_cursor, parse_cursor
 from .inbox_collaboration_core import finish_change, mutation_context, prepare_private_refresh
 from .inbox_views_schema import SCHEMA, TEAM_ASSIGNMENTS, TEAM_MEMBERS, TEAMS
 from .management import record
@@ -152,7 +152,7 @@ def router(authenticate):
                       "account": account_id, "id": team_id}
             duplicate = await ctx.session.scalar(text(f"""
                 SELECT id FROM {TEAMS} WHERE tenant_id=:tenant AND account_id=:account AND id<>:id
-                    AND lower(name)=lower(:name)
+                    AND {NAME_CONFLICT_SQL}
             """), params)
             if duplicate is not None:
                 raise HTTPException(409, "routing_team_name_conflict")

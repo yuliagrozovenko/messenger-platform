@@ -46,15 +46,23 @@ UI-тесты используют Edge, синтетические ответы
 
 ## Проверки перед выпуском
 
-Повторите оба задания CI. `--no-sync` оставляет подготовленный профиль media
-на месте. Проверка `tests_media` требует Windows. Тесты WhatsApp используют
-имитацию клиента и встроенный Node test runner без запуска браузера и QR-сессии.
+Оба задания CI обязательны для слияния. На Windows задание **Python checks**
+поднимает отдельный PostgreSQL 18.6, запускает основной набор и `tests_media`,
+проверяет оба отчёта JUnit и останавливает базу. Любой пропущенный тест или
+пустой отчёт прерывает проверку. Задание **Console checks** проверяет кабинет
+и запускает тесты WhatsApp с имитацией клиента без браузера и QR-сессии.
+
+После установки зависимостей повторите проверки в [отдельной копии для
+синтетических данных](docs/runbook.md#проверки-с-postgresql). Подготовка
+PostgreSQL создаёт или обновляет локальные базы и роли. Для полного профиля Python требуется Windows.
 
 ```powershell
 uv run --locked --no-sync ruff check .
 uv run --locked --no-sync python scripts/export_openapi.py --check
-uv run --locked --no-sync python -m pytest -q
-uv run --locked --no-sync python -m pytest -q tests_media
+./scripts/setup-postgres.ps1
+uv run --locked --no-sync python scripts/local.py test -q -rs -W error
+uv run --locked --no-sync python -m pytest -q -rs -W error tests_media
+./.venv/Scripts/python.exe scripts/local.py pg-stop
 npm --prefix apps/console run test:config
 npm --prefix apps/console run build
 npm --prefix apps/connector-whatsapp/engine test
@@ -63,7 +71,7 @@ npm --prefix apps/connector-whatsapp/engine test
 При изменении публичного API проверьте [совместимость](docs/api-compatibility.md),
 обновите контракты и примеры, запустите `uv run --locked --no-sync python scripts/export_openapi.py`
 и просмотрите diff схемы. Обычный pytest без подключения пропускает интеграционные
-тесты. Для полной локальной проверки добавьте SQL-профиль, `npm --prefix apps/console run test:ui`,
+тесты. Для полной локальной проверки добавьте `npm --prefix apps/console run test:ui`,
 [HTTP smoke и E2E](docs/runbook.md#проверки-с-postgresql). Укажите точные результаты
 каждого профиля и окружение. Правила [безопасности](docs/security-model.md)
 и [условия внешних проверок](docs/live-smoke.md) действуют отдельно.

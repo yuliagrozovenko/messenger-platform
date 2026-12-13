@@ -3,6 +3,7 @@
 import asyncio
 import inspect
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 from alembic import command
 from alembic.config import Config
@@ -108,6 +109,24 @@ def test_explicit_0030_reaches_the_packaged_online_route(inert_dispatch):
     with pytest.raises(_OnlineRouteReached):
         command.upgrade(config, "0030")
     assert loop_calls == [("online", _MIGRATIONS / "env.py")]
+
+
+def test_failed_online_upgrade_disposes_its_pool_before_returning(monkeypatch):
+    config = Config()
+    config.set_main_option("script_location", str(_MIGRATIONS).replace("%", "%%"))
+    engine = MagicMock()
+    engine.dispose = AsyncMock()
+    connection = engine.connect.return_value.__aenter__.return_value
+    failure = RuntimeError("synthetic migration refusal")
+    connection.run_sync = AsyncMock(side_effect=failure)
+    monkeypatch.setattr(sqlalchemy_asyncio, "create_async_engine", lambda *args, **kwargs: engine)
+
+    with pytest.raises(RuntimeError) as caught:
+        command.upgrade(config, "0030")
+
+    assert caught.value is failure
+    engine.connect.return_value.__aexit__.assert_awaited_once()
+    engine.dispose.assert_awaited_once_with()
 
 
 def test_actual_0031_revision_requires_the_installation_handoff(inert_dispatch):
