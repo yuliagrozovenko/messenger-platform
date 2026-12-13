@@ -1,27 +1,67 @@
 # Локальная эксплуатация
 
-`scripts/dev.ps1` — воспроизводимый Windows bootstrap/run; `scripts/local.py up` — повторный
-запуск. Порты127.0.0.1:55432 (DB),8000 (API),5173 (console), отдельно8814 (optional WA lab).
-Скрипт не читает старые проекты и не подключается к VPS.
+Первый запуск Windows описан в [README](../README.md#быстрый-старт).
+Повторный запуск без переустановки пакетов — `.venv/Scripts/python.exe scripts/local.py up`.
+На 127.0.0.1 используются порты 55432 (PostgreSQL), 8000 (API), 5173 (кабинет)
+и отдельно 8814 для лаборатории WhatsApp. Не занимайте порты соседнего стенда.
 
-Для payment стенда явно запустить `local.py up --fake-billing` или `dev.ps1 -FakeBilling`;
-обычный запуск оставляет effects выключенными. Реальных платежей нет.
+Тестовые платежи включаются явно через `scripts/local.py up --fake-billing`
+или `scripts/dev.ps1 -FakeBilling`. По умолчанию денежные операции выключены.
 
-`work/dev-env.json` содержит разные migration/runtime/identity/fake-provider/ingress
-пароли и dev encryption key.
-Runtime процессы не получают DATABASE_ADMIN_URL. ACL work ограничены текущим Windows user и SYSTEM.
-Ключи не коммитить, не копировать в тикеты/логи, не отдавать интерфейсу. Demo API key имеет30дней expiry.
-При истечении создать отдельный bootstrap output: `local.py exec -m messenger_platform_api.bootstrap
---output work/new-demo.json`, затем добавить tenant к назначению worker. Пользователи управляют
-ключами через кабинет; автоматически созданные workspaces получают durable worker assignment.
+`work/dev-env.json` содержит локальные ключи и пароли отдельных ролей.
+При первичной инициализации скрипт ограничивает наследование прав на `work`
+текущим пользователем Windows и SYSTEM до создания первого пароля. У запущенных
+приложений нет `DATABASE_ADMIN_URL`. Не копируйте секреты в коммиты, тикеты,
+логи и интерфейс. Демонстрационный API-ключ действует 30 дней. После истечения
+срока создайте отдельный файл командой
+`.venv/Scripts/python.exe scripts/local.py exec -m messenger_platform_api.bootstrap --output work/new-demo.json`
+и добавьте рабочее пространство к назначениям обработчика. В кабинете пользователи
+управляют ключами самостоятельно. Новые пространства получают постоянное назначение обработчика.
 
-После Ctrl+C проверить завершение приложения; `local.py pg-stop` останавливает только локальный
-pgdata. Не останавливать неизвестные процессы по номеру порта. Dev runner не является production supervisor.
-`/health/live` — процесс; `/health/ready` — DB/runtime role. Они не утверждают доступность MAX/WhatsApp.
+После Ctrl+C убедитесь, что приложения завершены. Не останавливайте неизвестные
+процессы по номеру порта. Локальный запуск предназначен для разработки.
+`/health/live` проверяет процесс, `/health/ready` проверяет БД и роль приложения.
+Доступность MAX и WhatsApp проверяется отдельно.
+
+## Проверки с PostgreSQL
+
+Используйте **отдельную копию для синтетических данных** со своим `work/`.
+Подготовка создаёт или обновляет демонстрационную базу, пользователей и роли.
+Не запускайте её над рабочими данными. Для обычных тестов без базы достаточно
+[подготовки зависимостей](../CONTRIBUTING.md#подготовка-и-быстрые-проверки).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -SetupOnly -WithMedia
+.venv/Scripts/python.exe scripts/local.py test tests/test_postgres.py -q
+```
+
+Вместо отдельного файла для полного SQL-профиля выполните
+`.venv/Scripts/python.exe scripts/local.py test -q`. Команда проверяет адрес,
+порт, имена ролей и исходную базу из локальной конфигурации, затем мигрирует
+`messenger_platform_test`. Некоторые тесты создают свои временные базы на этом
+же стенде. Не запускайте несколько SQL-прогонов одновременно. После остановки
+PostgreSQL запустите подготовку повторно.
+
+Для сквозного прогона закройте свой `local.py up`, оставив PostgreSQL доступным.
+Нужны Microsoft Edge и свободные порты 5173, 8000, 8001.
+
+```powershell
+.venv/Scripts/python.exe scripts/console_e2e.py --fake-billing --smoke
+```
+
+Эта команда создаёт синтетические записи **в демонстрационной базе**. Флаг
+`--smoke` добавляет отправку в симулятор и проверку подписанных loopback webhooks.
+Playwright использует реальный API, локальную почту и тестовые платежи.
+Для SSE скрипт запускает и перезапускает второй API на 8001. По завершении
+он останавливает свои приложения. Отчёт `work/console-e2e.log` и снимки
+оставьте локально. Остановить свой кластер после проверок можно командой
+`.venv/Scripts/python.exe scripts/local.py pg-stop`.
 
 ## Миграции/backup
 
-Миграции: `.venv/Scripts/python.exe scripts/local.py migrate`. Локальный encrypted backup и
+Команда `.venv/Scripts/python.exe scripts/local.py migrate` использует Alembic
+до `0030` и устанавливает дополнительную схему Inbox. Для `0031` предусмотрен
+отдельный путь с внешней транзакцией. Локальный encrypted backup и
 проверенное восстановление в отдельную временную DB:
 `.venv/Scripts/python.exe scripts/backup_restore_check.py`. См. [условия и результат](backup-restore.md).
 Production backup/off-site KMS/media/profile recovery остаются отдельными непроверенными задачами.

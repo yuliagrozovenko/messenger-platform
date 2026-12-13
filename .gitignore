@@ -20,3 +20,7 @@ secrets/
 *.log
 *.dump
 *.sqlite*
+*.pfx
+*.p12
+*.pgpass
+.pgpass

@@ -3,10 +3,14 @@
 ```mermaid
 flowchart LR
   Console[React console RU/EN] --> API[FastAPI /v1]
+  Visitor[Веб-чат, портал, база знаний] --> API
+  API --> Feed[Inbox SSE]
+  Feed --> Console
   Integrations[Клиентский API key] --> API
   API --> PG[(Regional PostgreSQL + FORCE RLS)]
   API --> Identity[(Separate identity role: sessions / credentials)]
   Internal[Internal connector ingress] --> PG
+  Telegram[Test Telegram] --> Internal
   Grant[Account / generation connector credential] --> Internal
   Jobs[Assigned tenant jobs] --> PG
   Jobs --> Simulator[Deterministic synthetic connector]
@@ -22,6 +26,8 @@ flowchart LR
   Jobs --> Fake
   Fake --> Intake[Signed encrypted intake role]
   Intake --> PG
+  API --> Quarantine[Зашифрованный карантин media]
+  Quarantine --> PG
   Lab[Protected local WA lab] -. только explicit onboarding .-> WA[WhatsApp Web]
 ```
 
@@ -67,9 +73,19 @@ erDiagram
   workspaces ||--o{ audit_log : audits
 ```
 
-Это текущая схема, а не полная ERD будущих C–F. Durable MAX connection и минимальные
-contact/conversation/control journal уже реализованы локально. Real runtime_session/profile leases,
-полный provider identity/business mapping, subscription/payment/media ещё должны появиться отдельными
-сущностями; существующий messenger_account должен сохранить ID и billing slot.
-Первичная миграция содержит immutable snapshot `_schema_0001`, дальнейшие изменения — новые
-ревизии Alembic, не изменение старого снимка.
+Диаграмма сущностей показывает ядро. Остальные связи описаны в контрактах модулей.
+
+- [Inbox SSE](inbox-realtime.md) сигнализирует о необходимости перечитать данные.
+  Клиент получает содержимое через GET с повторной проверкой прав.
+  [Дополнительная схема Inbox](runbook.md#дополнительное-хранилище-inbox)
+  хранит настройки очередей, веб-чат и связанные данные.
+- [Подписки и лимиты](billing-rules.md), [платежи](billing-payments.md) и
+  [возвраты](billing-refunds.md) уже имеют отдельные таблицы. Переподключение
+  сохраняет идентификатор аккаунта и его место в подписке.
+- [Карантин](media-upload-api.md) использует отдельные записи загрузок, зашифрованных
+  объектов и заданий сканера. Выдача готовых файлов и приёмка внешнего антивируса
+  остаются в [плане](project-status.md), как и подтверждение реальных каналов.
+
+Сохраняйте исходный снимок `_schema_0001` и применённые ревизии Alembic.
+Для изменений основной схемы добавляйте новые ревизии. Соблюдайте
+[порядок миграции](runbook.md#миграцииbackup) и отдельные условия для `0031`.

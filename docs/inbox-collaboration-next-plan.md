@@ -3,8 +3,7 @@
 Исторический план перед0022. Реализация0022–0025 и текущие границы описаны в
 [протоколе collaboration](inbox-collaboration.md); фактические результаты — в
 [verification](verification.md). Нижележащие исходные формулировки сохранены как
-план, а не заменяют отчёт о проверках. Следующий ещё не реализованный срез —
-[realtime/presence/typing](inbox-realtime-next-plan.md).
+план. Более поздняя реализация описана в [протоколе realtime, presence и typing](inbox-realtime.md).
 
 Это план реализации, а не отчёт о пройденных проверках. При его подготовке прочитаны
 `AGENTS.md`, [owner brief](owner-brief.ru.md), [progress](progress.md),

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "test:config": "node --experimental-strip-types --test config-tests/proxy-logger.test.mjs",
+    "test:ui": "playwright test --config playwright.config.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1"
   },

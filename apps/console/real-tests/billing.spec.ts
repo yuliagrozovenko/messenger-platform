@@ -50,7 +50,7 @@ test('real finite trial enforces slots, preserves a deallocated transcript and p
     await expect(accounts).toContainText('2 / 2');
     await page.getByRole('button', { name: 'Управление доступом', exact: true }).click();
     await expect(page.getByRole('combobox', { name: 'Выбрать пространство', exact: true })).toHaveValue(workspace);
-    await page.getByRole('textbox', { name: 'Новый симулятор', exact: true }).fill(`Synthetic blocked third ${id.slice(0, 8)}`);
+    await page.getByRole('textbox', { name: 'Новый аккаунт', exact: true }).fill(`Synthetic blocked third ${id.slice(0, 8)}`);
     const blockedRequest = page.waitForResponse(response => new URL(response.url()).pathname === '/v1/accounts' && response.request().method() === 'POST');
     await page.getByRole('button', { name: 'Добавить симулятор', exact: true }).click();
     expect((await blockedRequest).status()).toBe(409);

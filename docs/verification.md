@@ -1,4 +1,7 @@
-# Verification — 2026-11-06 (+07:00)
+# Архив локальных проверок
+
+Каждый результат относится к конкретной ревизии и среде. Для нового запуска
+используйте [команды проверки](../CONTRIBUTING.md) и [статус проекта](project-status.md).
 
 ## Actual PostgreSQL metadata comparison and drift detection
 
