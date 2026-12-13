@@ -27,9 +27,12 @@ SMTP имеет at-least-once семантику, uncertain acceptance допу�
 
 ## Tenancy и роли PostgreSQL
 
-- Отдельная migration/owner credential: DATABASE_ADMIN_URL не передаётся runtime children.
-  API получает runtime/identity URL, jobs — runtime; при явном local fake billing
-  оба получают отдельные provider/ingress URL. Console и mail workers их не получают.
+- В `scripts/local.py up` процессы получают переменные по списку для своей роли.
+  Административное подключение остаётся у инструментов миграции. API получает
+  runtime и identity, jobs получает runtime и две роли обслуживания Inbox.
+  При явном включении тестовых платежей оба получают роли provider и ingress.
+  У консоли нет URL базы, ключей и настроек почты. Почтовые процессы используют
+  локальную доставку. [Порядок запуска и изоляция тестов](runbook.md#проверки-с-postgresql).
 - Runtime должен иметь NOSUPERUSER NOBYPASSRLS и не быть владельцем messages. Startup и readiness проверяют это.
 - Все tenant tables имеют ENABLE и FORCE ROW LEVEL SECURITY. Predicate сравнивает tenant_id
   с `NULLIF(current_setting('app.tenant_id', true), '')::uuid`. У workspaces predicate проверяет id.

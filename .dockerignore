@@ -12,3 +12,13 @@ work
 **/*.log
 **/*.pem
 **/*.key
+**/*.dump
+**/*.sqlite*
+**/playwright-report
+**/test-results
+**/.coverage
+**/htmlcov
+**/*.pfx
+**/*.p12
+**/*.pgpass
+**/.pgpass

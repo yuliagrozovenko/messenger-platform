@@ -53,7 +53,7 @@ test('real local identity, cookie send, recovery replacement and durable Inbox t
   expect(recoveryCodes.every(code=>/^mrc1-(?:[a-f0-9]{8}-){3}[a-f0-9]{8}$/i.test(code))).toBeTruthy();
   await page.getByLabel('Новое пространство',{exact:true}).fill(`Browser ${id.slice(0,8)}`);
   await page.getByRole('button',{name:'Создать в локальном регионе',exact:true}).click();
-  await page.getByLabel('Новый симулятор',{exact:true}).fill('Browser synthetic account');
+  await page.getByLabel('Новый аккаунт',{exact:true}).fill('Browser synthetic account');
   await page.getByRole('button',{name:'Добавить симулятор',exact:true}).click();
   await page.getByRole('button',{name:'Открыть кабинет',exact:false}).click();
   await expect(page.getByRole('combobox',{name:'Аккаунт',exact:true})).not.toHaveValue('');

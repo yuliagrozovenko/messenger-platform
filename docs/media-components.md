@@ -1,6 +1,8 @@
 # M1 media: structural inspection and antivirus protocol components
 
-Component implementation, status2026-10-18. The application has no media upload,
+This is the historical component record for 2026-10-18. For current behavior see the
+[upload contract](media-upload-api.md), [scanner checkpoint](backup-restore.md)
+and [project status](project-status.md). At this checkpoint the application had no media upload,
 quarantine, scan job, proof capture, promotion or private download route yet.
 TEST and DEV now use the locally qualified0028
 [Inbox storage authority](inbox-storage-authority.md), with1996 full backend
@@ -157,11 +159,10 @@ instead of producing a green native gate. Default `pytest` selects `tests`, so a
 release claiming media inspection must explicitly include `tests_media` with
 the optional extra installed.
 
-For an already prepared optional environment, a focused root invocation is:
+After [installing the media extra](../CONTRIBUTING.md#подготовка-и-быстрые-проверки), run from the root:
 
 ```powershell
-$env:UV_PROJECT_ENVIRONMENT = "$PWD/work/media-test-env"
-.venv/Scripts/python.exe -m uv run --frozen --no-sync --no-config --no-python-downloads python -m pytest tests/test_media_import_boundary.py tests/test_media_inspection_contract.py tests/test_media_antivirus_protocol.py tests_media -q --tb=short
+uv run --locked --no-sync python -m pytest tests/test_media_import_boundary.py tests/test_media_inspection_contract.py tests/test_media_antivirus_protocol.py tests_media -q --tb=short
 ```
 
 The full PostgreSQL suite additionally needs this repository's guarded local

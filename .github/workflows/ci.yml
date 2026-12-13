@@ -22,7 +22,10 @@ jobs:
           enable-cache: true
       - run: uv sync --locked --extra media --python 3.12
       - run: uv run --locked --no-sync ruff check .
+      - run: uv run --locked --no-sync python scripts/export_openapi.py --check
       - run: uv run --locked --no-sync python -m pytest -q
+      - name: Windows media decoder and process isolation
+        run: uv run --locked --no-sync python -m pytest -q tests_media
 
   console:
     name: Console checks
@@ -42,3 +45,6 @@ jobs:
         working-directory: apps/console
       - run: npm run build
         working-directory: apps/console
+      - name: WhatsApp lab with a mock client
+        run: npm test
+        working-directory: apps/connector-whatsapp/engine

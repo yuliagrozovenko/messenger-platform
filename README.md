@@ -6,11 +6,12 @@
 кабинет оператора и фоновые процессы используют общую модель сообщений,
 подключений и рабочих пространств.
 
-> **Статус.** Рабочий локальный стенд с синтетическими сообщениями и платежами.
+> **Версия 0.1.0, API v1.** Локальный стенд с синтетическими сообщениями и платежами.
 > Интеграции MAX и WhatsApp находятся на разных этапах проверки.
 > Матрица возможностей описывает статус каждого канала и условия live-проверки.
 
-[Быстрый старт](#быстрый-старт) · [Что реализовано](#что-реализовано) ·
+[Быстрый старт](#быстрый-старт) · [Статус и план](docs/project-status.md) ·
+[Карта проекта](#карта-проекта) · [Разработка и тесты](CONTRIBUTING.md) ·
 [Архитектура](docs/architecture.md) · [Матрица каналов](docs/capability-matrix.md) ·
 [OpenAPI](docs/openapi.json) · [Примеры](examples/README.md)
 
@@ -42,19 +43,11 @@ PostgreSQL 18.6 и создаёт два демонстрационных раб
 
 ## Что реализовано
 
-| Область | Проверяемый сценарий |
-| --- | --- |
-| API и очередь | Scoped API keys, идемпотентная отправка, транзакционный outbox, журнал событий и повтор после перезапуска |
-| Кабинет | RU/EN, рабочие пространства, MFA, сессии, приглашения и управление ключами |
-| Общий Inbox | Назначение оператора, takeover, приватные заметки, упоминания, метки, шаблоны ответов, поиск и обновления через SSE |
-| Webhooks | Подпись HMAC, ротация ключей, повтор доставки, подтверждение владения HTTPS endpoint |
-| Биллинг | Тарифы RUB/USD, лимиты слотов и мест, расчётные периоды, счета, синтетические оплата, возврат и спор |
-| Media | Шифрование, карантин, учёт квоты и проверенный снимок данных сканера `0031` |
-| Каналы | Полный локальный текстовый сценарий симулятора, синтетический сценарий MAX Bot и лабораторный QR/identity flow WhatsApp |
-
-Коммерческий запуск зависит от live-проверок на разрешённых аккаунтах,
-провайдерских доступов, рабочего media-контура и нагрузочной приёмки.
-[Текущий статус, результаты и оставшиеся работы](docs/project-status.md)
+Операторы работают с общей очередью Inbox, назначениями, заметками, SLA и
+обновлениями через SSE. Клиенту доступны веб-чат, история обращений и база
+знаний. В кабинете есть отчёты, управление доступом, тарифами и счетами.
+[Статус по направлениям и оставшиеся проверки](docs/project-status.md)
+отделяет локальные результаты от условий коммерческого запуска.
 
 ## Как работает отправка
 
@@ -65,30 +58,15 @@ PostgreSQL 18.6 и создаёт два демонстрационных раб
 доставку подписанного webhook. При неоднозначном результате журнал сохраняет
 состояние `outcome_unknown` для безопасного разбора. [Архитектура](docs/architecture.md)
 
-| Путь | Назначение |
+## Карта проекта
+
+| Где начать | Что искать |
 | --- | --- |
-| `apps/api` | REST API, авторизация, Inbox, биллинг и миграции |
-| `apps/console` | Кабинет React и TypeScript |
-| `apps/jobs` | Очередь, доставка webhooks и фоновые сверки |
-| `apps/connector-max`, `apps/connector-whatsapp` | Адаптеры и лабораторные сценарии |
-| `packages/contracts`, `packages/common` | Контракты, симулятор, общая инфраструктура |
-| `infra`, `scripts`, `tests` | Локальный запуск, проверка и эксплуатация |
-
-## Разработка
-
-```powershell
-uv sync --locked --extra media --python 3.12
-uv run --locked ruff check .
-uv run --locked python -m pytest -q
-npm --prefix apps/console ci
-npm --prefix apps/console run test:config
-npm --prefix apps/console run build
-```
-
-Штатная миграция использует ревизию `0030`. Для `0031` предусмотрен явный
-путь установки с внешней транзакцией. Сценарии с PostgreSQL используют отдельную
-тестовую базу и описаны в эксплуатационной документации.
-[Миграции и backup](docs/backup-restore.md) · [История проверок](docs/verification.md)
-
-Изменения в `main` проходят через pull request и CI. Практические детали
-разработки приведены в [CONTRIBUTING.md](CONTRIBUTING.md).
+| [FastAPI](apps/api/messenger_platform_api/main.py) | Фабрика приложения и маршруты. Рядом лежат `identity*`, `inbox*`, `billing*`, `media*`, `web_chat*` |
+| [PostgreSQL](apps/api/messenger_platform_api/migrate.py) | SQLAlchemy, [ревизии Alembic](apps/api/migrations/versions) и [дополнительная схема Inbox](apps/api/messenger_platform_api/inbox_views_schema.py) |
+| [Обработчики](apps/jobs/messenger_platform_jobs) | `__main__.py`, `worker.py`, почта, доставка webhooks и фоновые сверки |
+| [Кабинет](apps/console/src) | React, TypeScript, Vite. Вход через `main.tsx`, оболочка `ConsoleShell.tsx`, диалоги `Inbox.tsx` |
+| [MAX](apps/connector-max), [WhatsApp](apps/connector-whatsapp) | Адаптеры и лабораторный Node.js engine. [Границы каналов](docs/capability-matrix.md) |
+| [Контракты](packages/contracts), [общий код](packages/common) | Pydantic, возможности каналов, симулятор. [Совместимость](docs/api-compatibility.md) |
+| [Запуск](scripts), [инфраструктура](infra) | Windows, Compose, [эксплуатация](docs/runbook.md) и [backup](docs/backup-restore.md) |
+| [Тесты](tests), [native media](tests_media), [UI](apps/console/tests), [E2E](apps/console/real-tests) | [Выбор проверки, команды CI и порядок review](CONTRIBUTING.md) |

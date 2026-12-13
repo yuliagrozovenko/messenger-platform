@@ -1,6 +1,7 @@
 """Local-only development launcher. Never reads another project's configuration."""
 import argparse
 import asyncio
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -19,27 +20,72 @@ BILLING_ROLE_URLS = {"BILLING_FAKE_DATABASE_URL": "messenger_billing_fake",
                      "BILLING_INGRESS_DATABASE_URL": "messenger_billing_ingress"}
 INBOX_ROLE_URLS = {"INBOX_MAINTENANCE_DATABASE_URL": "messenger_inbox_maintenance",
                   "INBOX_REALTIME_MAINTENANCE_DATABASE_URL": "messenger_inbox_realtime_maintenance"}
+LOCAL_ROLES = {"DATABASE_ADMIN_URL": "postgres", "DATABASE_URL": "messenger_runtime",
+               "IDENTITY_DATABASE_URL": "messenger_identity", **BILLING_ROLE_URLS, **INBOX_ROLE_URLS}
+SYSTEM_ENV = {"systemroot", "systemdrive", "windir", "comspec", "path", "pathext",
+              "temp", "tmp", "userprofile", "localappdata"}
 
 
 def run(args, **kwargs):
     return subprocess.run([str(x) for x in args], check=True, cwd=ROOT, **kwargs)
 
 
+def local_database_url(value, role):
+    """Only accept the portable cluster's generated URLs, before any migration or role change."""
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.exc import ArgumentError
+
+    try:
+        url = make_url(value)
+    except (ArgumentError, TypeError, ValueError):
+        raise RuntimeError("Invalid local database URL") from None
+    if (url.drivername, url.host, url.port, url.database, url.username) != (
+            "postgresql+asyncpg", "127.0.0.1", 55432, "messenger_platform", role
+    ) or url.query or not url.password:
+        raise RuntimeError("Refusing a different local database, role or connection options")
+    return url
+
+
+def is_database_url(name):
+    return "DATABASE" in name.upper() and name.upper().endswith("_URL")
+
+
 def environment():
     if not ENV_FILE.exists():
         raise SystemExit("First run: python scripts/local.py init")
-    env = dict(os.environ)
-    env.update(json.loads(ENV_FILE.read_text(encoding="utf-8")))
+    saved = json.loads(ENV_FILE.read_text(encoding="utf-8"))
+    if (not {"DATABASE_ADMIN_URL", "DATABASE_URL"} <= saved.keys()
+            or saved.get("DATABASE_RUNTIME_ROLE") != LOCAL_ROLES["DATABASE_URL"]
+            or saved.get("APP_ENV") != "development"):
+        raise RuntimeError("Expected the local development configuration")
+    for name in saved:
+        if is_database_url(name):
+            if name not in LOCAL_ROLES:
+                raise RuntimeError("Unexpected local database URL")
+            local_database_url(saved[name], LOCAL_ROLES[name])
+    env = {name: value for name, value in os.environ.items() if not is_database_url(name)}
+    env.update(saved)
     env["PYTHONPATH"] = os.pathsep.join(str(ROOT / p) for p in MODULE_DIRS)
     return env
+
+
+def local_test_environment(env):
+    """Derive both sets of role URLs from validated local credentials only."""
+    if not LOCAL_ROLES.keys() <= env.keys():
+        raise RuntimeError("Run local.py init to provision all test roles first")
+    child = {name: value for name, value in env.items() if not is_database_url(name)}
+    child["APP_ENV"] = "test"
+    for name, role in LOCAL_ROLES.items():
+        url = local_database_url(env[name], role).set(database="messenger_platform_test")
+        child[name] = child["TEST_" + name] = url.render_as_string(hide_password=False)
+    return child
 
 
 def local_mail_environment(env, role):
     """Small child whitelist; role credentials never cross mail boundaries."""
     if role not in ("identitymail", "invitationmail"):
         raise ValueError("unknown_local_mail_role")
-    system = {"systemroot", "systemdrive", "windir", "comspec", "path", "pathext",
-              "temp", "tmp", "userprofile", "localappdata", "pythonpath"}
+    system = SYSTEM_ENV | {"pythonpath"}
     child = {name: value for name, value in env.items() if name.lower() in system}
     for name in ("APP_ENCRYPTION_KEY",):
         if name in env:
@@ -78,54 +124,39 @@ def local_child_environment(env, role):
         raise ValueError("unknown_local_child_role")
     if role in ("identitymail", "invitationmail"):
         return local_mail_environment(env, role)
-    child = dict(env)
-    allowed = {"DATABASE_URL", *BILLING_ROLE_URLS, *INBOX_ROLE_URLS} if role == "jobs" else set()
-    if role == "api":
-        allowed = {"DATABASE_URL", "IDENTITY_DATABASE_URL", *BILLING_ROLE_URLS}
-    for name in tuple(child):
-        if "DATABASE" in name and name.endswith("_URL") and name not in allowed:
-            child.pop(name)
-    if role not in ("api", "jobs"):
-        for name in ("BILLING_FAKE_ENABLED", "BILLING_MERCHANT_ID"):
-            child.pop(name, None)
-    if role != "api":
-        child.pop("INBOX_STREAM_CURSOR_KEYS", None)
-        for name in tuple(child):
-            if name.upper() in {"MEDIA_UPLOADS_ENABLED", "MEDIA_KEY_RING_JSON", "MEDIA_RECOVERY_DOMAIN_ID",
-                    "MEDIA_PROCESS_OWNER_ID", "MEDIA_PROCESS_OWNER_SECRET"}:
-                child.pop(name, None)
     if role == "console":
-        for name in ("APP_ENCRYPTION_KEY", "DATABASE_RUNTIME_ROLE", "DEVELOPMENT_MAIL_DIR"):
-            child.pop(name, None)
-    return child
+        allowed = SYSTEM_ENV | {"mp_local_inbox_feed_target"}
+        return {name: value for name, value in env.items() if name.lower() in allowed}
+    allowed = {"PYTHONPATH", "PYTHONUTF8", "PYTHONIOENCODING", "APP_ENV", "APP_ENCRYPTION_KEY",
+               "DATABASE_URL", "DATABASE_RUNTIME_ROLE", "DATABASE_POOL_SIZE", "DATABASE_MAX_OVERFLOW",
+               "DEPLOYMENT_REGION", "WORKER_GROUP", "ALLOW_LOOPBACK_WEBHOOKS", "ALLOW_PUBLIC_WEBHOOKS",
+               "TELEGRAM_TEST_ENABLED", "EMAIL_TEST_ENABLED", "BILLING_FAKE_ENABLED"}
+    if env.get("BILLING_FAKE_ENABLED") == "1":
+        allowed.update(BILLING_ROLE_URLS, {"BILLING_MERCHANT_ID"})
+    if role == "jobs":
+        allowed.update(INBOX_ROLE_URLS, {"WORKER_TENANT_IDS"})
+    else:
+        allowed.update({"IDENTITY_DATABASE_URL", "PUBLIC_ORIGIN", "DEVELOPMENT_MAIL_DIR",
+                        "IDENTITY_MAIL_TRANSPORT", "ALLOW_SMTP_IDENTITY_EMAIL", "INBOX_FOLLOW_MAIL_ENABLED",
+                        "INBOX_STREAM_CURSOR_KEYS", "MEDIA_UPLOADS_ENABLED", "MEDIA_KEY_RING_JSON",
+                        "MEDIA_RECOVERY_DOMAIN_ID", "MEDIA_PROCESS_OWNER_ID", "MEDIA_PROCESS_OWNER_SECRET"})
+    return {name: value for name, value in env.items() if name.lower() in SYSTEM_ENV or name.upper() in allowed}
 
 
-async def provision_inbox_role(env):
+async def provision_inbox_role():
     """Only the marked local cluster; the API never receives this capability."""
-    for relative in MODULE_DIRS:
-        local_path = str(ROOT / relative)
-        if local_path not in sys.path:
-            sys.path.insert(0, local_path)
-    from sqlalchemy.engine import make_url
     saved = json.loads(ENV_FILE.read_text(encoding="utf-8"))
-    admin_url = make_url(saved["DATABASE_ADMIN_URL"])
-    if (admin_url.drivername, admin_url.host, admin_url.port, admin_url.database, admin_url.username) != (
-            "postgresql+asyncpg", "127.0.0.1", 55432, "messenger_platform", "postgres"):
-        raise RuntimeError("Inbox role provisioning refuses a different cluster")
+    admin_url = local_database_url(saved["DATABASE_ADMIN_URL"], "postgres")
     for variable, role in INBOX_ROLE_URLS.items():
         await provision_one_inbox_role(saved, admin_url, variable, role)
 
 
 async def provision_one_inbox_role(saved, admin_url, variable, role):
     from sqlalchemy import text
-    from sqlalchemy.engine import make_url
     from sqlalchemy.ext.asyncio import create_async_engine
     from sqlalchemy.exc import DBAPIError
     if saved.get(variable):
-        role_url = make_url(saved[variable])
-        if (role_url.drivername, role_url.host, role_url.port, role_url.database, role_url.username) != (
-                "postgresql+asyncpg", "127.0.0.1", 55432, "messenger_platform", role):
-            raise RuntimeError("Inbox role URL does not belong to the local cluster")
+        local_database_url(saved[variable], role)
         return
     password = secrets.token_hex(32)
     engine = create_async_engine(admin_url, hide_parameters=True)
@@ -158,23 +189,15 @@ async def provision_billing_roles(env):
     from messenger_platform_api.billing_fake_provider import decrypt_merchant_secret, encrypt_merchant_secret
     from sqlalchemy import insert, select
     from sqlalchemy import text
-    from sqlalchemy.engine import make_url
     from sqlalchemy.ext.asyncio import create_async_engine
     from sqlalchemy.exc import DBAPIError
 
-    admin_url = make_url(env["DATABASE_ADMIN_URL"])
-    if (admin_url.drivername != "postgresql+asyncpg" or admin_url.host != "127.0.0.1"
-            or admin_url.port != 55432 or admin_url.database != "messenger_platform"
-            or admin_url.username != "postgres"):
-        raise RuntimeError("Billing role provisioning refuses a different cluster")
+    admin_url = local_database_url(env["DATABASE_ADMIN_URL"], "postgres")
     saved = json.loads(ENV_FILE.read_text(encoding="utf-8"))
     missing = []
     for variable, role in BILLING_ROLE_URLS.items():
         if saved.get(variable):
-            role_url = make_url(saved[variable])
-            if (role_url.drivername, role_url.host, role_url.port, role_url.database, role_url.username) != (
-                    "postgresql+asyncpg", "127.0.0.1", 55432, "messenger_platform", role):
-                raise RuntimeError("Billing role URL does not belong to the local cluster")
+            local_database_url(saved[variable], role)
         else:
             missing.append((variable, role, secrets.token_hex(32)))
     engine = create_async_engine(admin_url, hide_parameters=True)
@@ -242,7 +265,12 @@ def pg_start():
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if status.returncode == 0:
         return
-    run([PG / "pg_ctl.exe", "-D", data, "-l", WORK / "postgres.log", "-w", "start"])
+    # A long-lived Windows server must not hold the caller's redirected pipes open.
+    try:
+        run([PG / "pg_ctl.exe", "-D", data, "-l", WORK / "postgres.log", "-w", "start"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except subprocess.CalledProcessError:
+        raise SystemExit("Local PostgreSQL failed to start. Inspect work/postgres.log") from None
 
 
 def configure_postgres_logging():
@@ -270,6 +298,10 @@ def init():
     if not ENV_FILE.exists():
         if (WORK / "pgdata").exists():
             raise SystemExit("Existing cluster without config; refusing to overwrite it.")
+        # Restrict inherited access before creating the first credential, including initdb's password file.
+        identity = subprocess.check_output(["whoami"], text=True).strip()
+        run(["icacls", WORK, "/inheritance:r", "/grant:r", f"{identity}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F"],
+            stdout=subprocess.DEVNULL)
         from cryptography.fernet import Fernet
         admin_password, runtime_password = secrets.token_hex(32), secrets.token_hex(32)
         pwfile = WORK / "initdb-password"
@@ -290,9 +322,6 @@ def init():
             "ALLOW_LOOPBACK_WEBHOOKS": "1", "APP_ENCRYPTION_KEY": Fernet.generate_key().decode(),
         }
         ENV_FILE.write_text(json.dumps(env, indent=2), encoding="utf-8")
-        # Inherit no broad permissions: current user and SYSTEM can access the workspace secrets.
-        identity = subprocess.check_output(["whoami"], text=True).strip()
-        run(["icacls", WORK, "/inheritance:r", "/grant:r", f"{identity}:(OI)(CI)F", "SYSTEM:(OI)(CI)F"], stdout=subprocess.DEVNULL)
     else:
         pg_start()
     configure_postgres_logging()
@@ -315,7 +344,7 @@ def init():
         ENV_FILE.write_text(json.dumps(saved,indent=2),encoding="utf-8")
         env=environment()
     asyncio.run(provision_billing_roles(env))
-    asyncio.run(provision_inbox_role(env))
+    asyncio.run(provision_inbox_role())
     env = environment()
     for name in ("alpha", "beta"):
         output = WORK / f"demo-{name}.json"
@@ -324,23 +353,24 @@ def init():
     print("Local setup complete. Synthetic credentials: work/demo-alpha.json and work/demo-beta.json (never commit).")
 
 
-def serve(*, fake_billing=False):
+@contextmanager
+def services(*, fake_billing=False, feed_target=None):
     pg_start()
     env = environment()
     # This local financial simulator requires an explicit launcher argument.
     env["BILLING_FAKE_ENABLED"] = "1" if fake_billing else "0"
+    if feed_target:
+        # The two-API browser fixture must stay synthetic even in a configured shell.
+        env.update(MP_LOCAL_INBOX_FEED_TARGET=feed_target, ALLOW_PUBLIC_WEBHOOKS="0",
+                   MEDIA_UPLOADS_ENABLED="0")
     env["WORKER_TENANT_IDS"] = ",".join(
         json.loads((WORK / f"demo-{name}.json").read_text(encoding="utf-8"))["tenant_id"]
         for name in ("alpha", "beta")
     )
-    env.pop("DATABASE_ADMIN_URL", None)
-    # `up` is a synthetic local launcher, even when the parent shell contains
-    # production SMTP settings. No child receives a SMTP password or host.
-    for name in list(env):
-        if name.startswith("IDENTITY_SMTP_"):
-            env.pop(name)
+    # local_child_environment limits credentials for each process.
     env.update(IDENTITY_MAIL_TRANSPORT="local", ALLOW_SMTP_IDENTITY_EMAIL="0",
                DEVELOPMENT_MAIL_DIR=str(WORK / "mail"))
+    (WORK / "mail").mkdir(exist_ok=True)
     node = shutil.which("node")
     vite = ROOT / "apps/console/node_modules/vite/bin/vite.js"
     if not node or not vite.is_file():
@@ -368,14 +398,7 @@ def serve(*, fake_billing=False):
                 child_env.update(DATABASE_POOL_SIZE="6", DATABASE_MAX_OVERFLOW="0")
             children.append(subprocess.Popen(command, cwd=cwd, env=child_env, stdout=log, stderr=log,
                                              creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0))
-        print("Console: http://127.0.0.1:5173 | API docs: http://127.0.0.1:8000/docs")
-        print("Synthetic only. Read API key locally from work/demo-alpha.json. Ctrl+C stops app processes.", flush=True)
-        import time
-        while all(child.poll() is None for child in children):
-            time.sleep(1)
-        raise SystemExit("A local process exited; inspect work/*.log")
-    except KeyboardInterrupt:
-        pass
+        yield children
     finally:
         for child in children:
             if child.poll() is None:
@@ -388,6 +411,19 @@ def serve(*, fake_billing=False):
                 child.wait(timeout=10)
         for log in logs:
             log.close()
+
+
+def serve(*, fake_billing=False):
+    import time
+    try:
+        with services(fake_billing=fake_billing) as children:
+            print("Console: http://127.0.0.1:5173 | API docs: http://127.0.0.1:8000/docs")
+            print("Synthetic only. Read API key locally from work/demo-alpha.json. Ctrl+C stops app processes.", flush=True)
+            while all(child.poll() is None for child in children):
+                time.sleep(1)
+            raise SystemExit("A local process exited; inspect work/*.log")
+    except KeyboardInterrupt:
+        pass
 
 
 def main():
@@ -406,27 +442,12 @@ def main():
     else:
         env = environment()
         if args.command == "test":
-            env["APP_ENV"] = "test"
-            for k in ("DATABASE_URL", "DATABASE_ADMIN_URL", "IDENTITY_DATABASE_URL", *BILLING_ROLE_URLS, *INBOX_ROLE_URLS):
-                if k in env:
-                    env[k] = env[k].rsplit("/", 1)[0] + "/messenger_platform_test"
-            env["TEST_DATABASE_URL"] = env["DATABASE_URL"]
-            env["TEST_DATABASE_ADMIN_URL"] = env["DATABASE_ADMIN_URL"]
-            if "IDENTITY_DATABASE_URL" in env:
-                env["TEST_IDENTITY_DATABASE_URL"]=env["IDENTITY_DATABASE_URL"]
-            for variable in BILLING_ROLE_URLS:
-                if variable in env:
-                    env["TEST_" + variable] = env[variable]
+            env = local_test_environment(env)
             run([sys.executable, "-m", "messenger_platform_api.migrate"], env=env)
-            asyncio.run(provision_inbox_role(env))
-            for variable in INBOX_ROLE_URLS:
-                saved_inbox_url = environment()[variable].rsplit("/", 1)[0] + "/messenger_platform_test"
-                env[variable] = saved_inbox_url
-                env["TEST_" + variable] = saved_inbox_url
             run([sys.executable, "-m", "pytest", *args.args], env=env)
         elif args.command == "migrate":
             run([sys.executable, "-m", "messenger_platform_api.migrate"], env=env)
-            asyncio.run(provision_inbox_role(env))
+            asyncio.run(provision_inbox_role())
         else:
             run([sys.executable, *args.args], env=env)
 
